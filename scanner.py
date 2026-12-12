@@ -1,5 +1,5 @@
 # Solana memecoin scanner -> Telegram. Runs one scan per GitHub Actions run.
-# Signal (BUY only): 5m Stochastic (5,3,2) %K crosses above %D from oversold.
+# Signals: 5m Stochastic (5,3,2) oversold BUY cross + big-drop alerts (5m / 1h).
 import os, json, time, html, requests, pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -25,6 +25,11 @@ STOCH_OVERBOUGHT = 80
 STOCH_LOOKBACK   = 3    # cross must be within the last N closed candles
 MIN_BUY_RATIO    = 1.0  # 1h buys / sells (DexScreener)
 VOL_SPIKE_X      = 1.5  # info only
+
+# Big drop alert (separate from BUY signal)
+DROP_ALERT   = True
+DROP_5M_PCT  = -10      # alert if price fell this % or more in the last 5 minutes
+DROP_1H_PCT  = -20      # alert if price fell this % or more in the last 1 hour
 
 TIMEFRAMES = {"5m": ("minute", 5), "15m": ("minute", 15), "1h": ("hour", 1)}
 STATE_FILE = "alerts.json"
@@ -182,6 +187,25 @@ def build_msg(p, res, buy_ratio):
               "<i>Not financial advice. DYOR.</i>"]
     return "\n".join(lines)
 
+def build_drop_msg(p, m5, h1):
+    b = p["baseToken"]; pc = p.get("priceChange") or {}
+    why = []
+    if m5 <= DROP_5M_PCT: why.append(f"5m {m5:+.1f}%")
+    if h1 <= DROP_1H_PCT: why.append(f"1h {h1:+.1f}%")
+    tx = (p.get("txns") or {}).get("h1") or {}
+    return "\n".join([
+        f"🔻 <b>DROP ALERT</b>  {' · '.join(why)}",
+        f"<b>{html.escape(b['symbol'])}</b> · {html.escape(b['name'])} · {p['dexId']}",
+        f"Price: ${float(p.get('priceUsd') or 0):.8g}",
+        f"MC/FDV: {fmt_usd(p.get('marketCap') or p.get('fdv'))} | Liq: {fmt_usd((p.get('liquidity') or {}).get('usd'))}",
+        f"1h Buys/Sells: {tx.get('buys', 0)}/{tx.get('sells', 0)}",
+        f"Δ 5m {pc.get('m5', 0)}% · 1h {pc.get('h1', 0)}% · 6h {pc.get('h6', 0)}% · 24h {pc.get('h24', 0)}%",
+        "",
+        f"<code>{b['address']}</code>",
+        f"<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a> · "
+        f"<a href='https://rugcheck.xyz/tokens/{b['address']}'>RugCheck</a>",
+    ])
+
 # ---------- Cooldown memory (kept between runs by GitHub cache) ----------
 def load_state():
     try: return json.load(open(STATE_FILE))
@@ -205,6 +229,13 @@ def main():
     table, n_sent = [], 0
     for p in cands:
         tok = p["baseToken"]["address"]
+        pc = p.get("priceChange") or {}
+        m5, h1 = float(pc.get("m5") or 0), float(pc.get("h1") or 0)
+        if DROP_ALERT and (m5 <= DROP_5M_PCT or h1 <= DROP_1H_PCT):
+            key = tok + ":drop"
+            if time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
+                tg_send(build_drop_msg(p, m5, h1))
+                last_alert[key] = time.time(); n_sent += 1
         tx = (p.get("txns") or {}).get("h1") or {}
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
         res = {"5m": None, "15m": None, "1h": None}
