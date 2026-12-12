@@ -29,7 +29,8 @@ VOL_SPIKE_X      = 1.5  # info only
 # Big drop alert (separate from BUY signal)
 DROP_ALERT   = True
 DROP_5M_PCT  = -10      # alert if price fell this % or more in the last 5 minutes
-DROP_1H_PCT  = -20      # alert if price fell this % or more in the last 1 hour
+DROP_1H_PCT  = -15      # alert if price fell this % or more in the last 1 hour
+DROP_SINCE_LAST_PCT = -15   # alert if price fell this % since the previous scan (catches drops between scans)
 
 TIMEFRAMES = {"5m": ("minute", 5), "15m": ("minute", 15), "1h": ("hour", 1)}
 STATE_FILE = "alerts.json"
@@ -187,11 +188,12 @@ def build_msg(p, res, buy_ratio):
               "<i>Not financial advice. DYOR.</i>"]
     return "\n".join(lines)
 
-def build_drop_msg(p, m5, h1):
+def build_drop_msg(p, m5, h1, since=None):
     b = p["baseToken"]; pc = p.get("priceChange") or {}
     why = []
     if m5 <= DROP_5M_PCT: why.append(f"5m {m5:+.1f}%")
     if h1 <= DROP_1H_PCT: why.append(f"1h {h1:+.1f}%")
+    if since: why.append(f"{since[0]:+.1f}% since last scan ({since[1]:.0f} min ago)")
     tx = (p.get("txns") or {}).get("h1") or {}
     return "\n".join([
         f"🔻 <b>DROP ALERT</b>  {' · '.join(why)}",
@@ -208,19 +210,22 @@ def build_drop_msg(p, m5, h1):
 
 # ---------- Cooldown memory (kept between runs by GitHub cache) ----------
 def load_state():
-    try: return json.load(open(STATE_FILE))
-    except Exception: return {}
+    try: st = json.load(open(STATE_FILE))
+    except Exception: st = {}
+    if "alerts" not in st: st = {"alerts": st, "prices": {}}   # old format
+    return st["alerts"], st.get("prices", {})
 
-def save_state(st):
+def save_state(alerts, prices):
     now = time.time()
-    st = {k: v for k, v in st.items() if now - v < 24 * 3600}
-    json.dump(st, open(STATE_FILE, "w"))
+    alerts = {k: v for k, v in alerts.items() if now - v < 24 * 3600}
+    prices = {k: v for k, v in prices.items() if now - v[0] < 24 * 3600}
+    json.dump({"alerts": alerts, "prices": prices}, open(STATE_FILE, "w"))
 
 # ---------- One scan ----------
 def main():
     if not TG_TOKEN or not TG_CHAT_ID:
         print("Missing TG_TOKEN / TG_CHAT_ID secrets"); return
-    last_alert = load_state()
+    last_alert, last_price = load_state()
     if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
         tg_send("🤖 GitHub scanner running ✅ (manual test)")
     t0 = time.time()
@@ -231,10 +236,18 @@ def main():
         tok = p["baseToken"]["address"]
         pc = p.get("priceChange") or {}
         m5, h1 = float(pc.get("m5") or 0), float(pc.get("h1") or 0)
-        if DROP_ALERT and (m5 <= DROP_5M_PCT or h1 <= DROP_1H_PCT):
+        price = float(p.get("priceUsd") or 0)
+        since = None
+        prev = last_price.get(tok)
+        if prev and prev[1] > 0 and price > 0 and time.time() - prev[0] < 3 * 3600:
+            chg = (price / prev[1] - 1) * 100
+            if chg <= DROP_SINCE_LAST_PCT:
+                since = (chg, (time.time() - prev[0]) / 60)
+        if price > 0: last_price[tok] = [time.time(), price]
+        if DROP_ALERT and (m5 <= DROP_5M_PCT or h1 <= DROP_1H_PCT or since):
             key = tok + ":drop"
             if time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
-                tg_send(build_drop_msg(p, m5, h1))
+                tg_send(build_drop_msg(p, m5, h1, since))
                 last_alert[key] = time.time(); n_sent += 1
         tx = (p.get("txns") or {}).get("h1") or {}
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
@@ -255,7 +268,7 @@ def main():
             last_alert[tok] = time.time(); n_sent += 1
     if table:
         print(pd.DataFrame(table).to_string(index=False))
-    save_state(last_alert)
+    save_state(last_alert, last_price)
     print(f"Sent {n_sent} signal(s) · scan took {time.time()-t0:.0f}s")
 
 if __name__ == "__main__":
