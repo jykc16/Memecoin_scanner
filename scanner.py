@@ -1,0 +1,232 @@
+# Solana memecoin scanner -> Telegram. Runs one scan per GitHub Actions run.
+# Signal (BUY only): Stochastic (5,3,2) BUY cross on BOTH 5m and 15m.
+import os, json, time, html, requests, pandas as pd
+from datetime import datetime, timezone, timedelta
+
+# ================= CONFIG =================
+TG_TOKEN   = os.environ.get("TG_TOKEN", "")
+TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
+
+# Same filters as your DexScreener link
+DEXES     = {"pumpswap", "raydium"}
+MIN_LIQ   = 20_000
+MIN_FDV   = 100_000
+MIN_AGE_H = 24
+MIN_VOL24 = 100_000
+
+TRENDING_PAGES = 3      # 20 pools per page (GeckoTerminal trending, 6h)
+MAX_TOKENS     = 25     # max coins to check per scan
+COOLDOWN_MIN   = 60     # don't re-alert the same coin within this time
+
+# Stochastic (5,3,2) = %K length 5, %K smoothing 3, %D smoothing 2
+STOCH_K, STOCH_SMOOTH, STOCH_D = 5, 3, 2
+STOCH_OVERSOLD   = 20   # BUY = %K crosses above %D from this level or below
+STOCH_OVERBOUGHT = 80
+STOCH_LOOKBACK   = 3    # cross must be within the last N closed candles
+MIN_BUY_RATIO    = 1.0  # 1h buys / sells (DexScreener)
+VOL_SPIKE_X      = 1.5  # info only
+
+TIMEFRAMES = {"5m": ("minute", 5), "15m": ("minute", 15), "1h": ("hour", 1)}
+STATE_FILE = "alerts.json"
+
+S = requests.Session()
+S.headers.update({"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+GT, DS = "https://api.geckoterminal.com/api/v2", "https://api.dexscreener.com"
+
+# ---------- API helpers ----------
+_last_gt = 0.0
+def gt_get(path, params=None):
+    global _last_gt
+    for _ in range(3):
+        wait = 2.2 - (time.time() - _last_gt)
+        if wait > 0: time.sleep(wait)
+        _last_gt = time.time()
+        try:
+            r = S.get(GT + path, params=params, timeout=20)
+            if r.status_code == 429: time.sleep(20); continue
+            if r.ok: return r.json()
+            print("GT HTTP", r.status_code, path[:70])
+        except requests.RequestException as e:
+            print("GT error:", e)
+    return {}
+
+def ds_get(url):
+    try:
+        r = S.get(url, timeout=20)
+        if not r.ok: print("DS HTTP", r.status_code, url[:70])
+        return r.json() if r.ok else None
+    except requests.RequestException as e:
+        print("DS error:", e); return None
+
+def trending_pool_addrs():
+    addrs = []
+    for p in range(1, TRENDING_PAGES + 1):
+        j = gt_get("/networks/solana/trending_pools", {"duration": "6h", "page": p})
+        addrs += [d["attributes"]["address"] for d in j.get("data", [])]
+    return list(dict.fromkeys(addrs))
+
+def ds_pairs(pair_addrs):
+    out = []
+    for i in range(0, len(pair_addrs), 30):
+        j = ds_get(f"{DS}/latest/dex/pairs/solana/{','.join(pair_addrs[i:i+30])}")
+        out += (j or {}).get("pairs") or []
+    return out
+
+def ds_boosted_pairs():
+    j = ds_get(f"{DS}/token-boosts/top/v1") or []
+    toks = list(dict.fromkeys(t["tokenAddress"] for t in j if t.get("chainId") == "solana"))
+    out = []
+    for i in range(0, len(toks), 30):
+        out += ds_get(f"{DS}/tokens/v1/solana/{','.join(toks[i:i+30])}") or []
+    return out
+
+# ---------- Filters ----------
+def passes(p):
+    if p.get("chainId") != "solana" or p.get("dexId") not in DEXES: return False
+    liq  = (p.get("liquidity") or {}).get("usd") or 0
+    fdv  = p.get("fdv") or 0
+    vol  = (p.get("volume") or {}).get("h24") or 0
+    born = p.get("pairCreatedAt") or 0
+    age_h = (time.time() * 1000 - born) / 3.6e6 if born else 0
+    return liq >= MIN_LIQ and fdv >= MIN_FDV and vol >= MIN_VOL24 and age_h >= MIN_AGE_H
+
+def get_candidates():
+    pairs = ds_pairs(trending_pool_addrs()) + ds_boosted_pairs()
+    best = {}
+    for p in filter(passes, pairs):
+        k = p["baseToken"]["address"]
+        if k not in best or p["liquidity"]["usd"] > best[k]["liquidity"]["usd"]:
+            best[k] = p
+    ranked = sorted(best.values(), key=lambda p: (p.get("volume") or {}).get("h6") or 0, reverse=True)
+    return ranked[:MAX_TOKENS]
+
+# ---------- Chart analysis ----------
+def candles(pool, tf):
+    kind, agg = TIMEFRAMES[tf]
+    j = gt_get(f"/networks/solana/pools/{pool}/ohlcv/{kind}",
+               {"aggregate": agg, "limit": 100, "currency": "usd"})
+    rows = ((j.get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v"]).sort_values("t").reset_index(drop=True)
+    return df.iloc[:-1]   # closed candles only
+
+def rsi(s, n=14):
+    d = s.diff()
+    up = d.clip(lower=0).ewm(alpha=1/n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1/n, adjust=False).mean()
+    return 100 - 100 / (1 + up / dn.replace(0, 1e-12))
+
+def stoch(df):
+    h, l, c = (df[x].astype(float) for x in ("h", "l", "c"))
+    ll, hh = l.rolling(STOCH_K).min(), h.rolling(STOCH_K).max()
+    raw = 100 * (c - ll) / (hh - ll).replace(0, float("nan"))
+    k = raw.rolling(STOCH_SMOOTH).mean()
+    return k, k.rolling(STOCH_D).mean()
+
+def analyze(df):
+    if len(df) < 30: return None
+    c = df["c"].astype(float); v = df["v"].astype(float)
+    k, d = stoch(df)
+    if pd.isna(k.iloc[-1]) or pd.isna(d.iloc[-1]): return None
+    buy = False
+    for i in range(1, STOCH_LOOKBACK + 1):
+        if (k.iloc[-i-1] <= d.iloc[-i-1] and k.iloc[-i] > d.iloc[-i]
+                and min(k.iloc[-i-1], d.iloc[-i-1]) <= STOCH_OVERSOLD):
+            buy = True; break
+    e9, e21 = c.ewm(span=9, adjust=False).mean(), c.ewm(span=21, adjust=False).mean()
+    vavg = v.iloc[-21:-1].mean()
+    return {
+        "buy": bool(buy),
+        "confirm": bool(k.iloc[-1] > d.iloc[-1] and k.iloc[-1] < STOCH_OVERBOUGHT),
+        "k": float(k.iloc[-1]), "d": float(d.iloc[-1]),
+        "rsi": float(rsi(c).iloc[-1]),
+        "ema_up": bool(e9.iloc[-1] > e21.iloc[-1]),
+        "vol_x": float(v.iloc[-1] / vavg) if vavg else 0.0,
+    }
+
+# ---------- Telegram ----------
+def tg_send(text):
+    try:
+        r = S.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
+                   json={"chat_id": TG_CHAT_ID, "text": text, "parse_mode": "HTML",
+                         "disable_web_page_preview": True}, timeout=20)
+        if not r.ok: print("Telegram error:", r.text)
+    except requests.RequestException as e:
+        print("Telegram error:", e)
+
+def fmt_usd(x):
+    x = float(x or 0)
+    return f"${x/1e6:.2f}M" if x >= 1e6 else f"${x/1e3:.1f}K" if x >= 1e3 else f"${x:.2f}"
+
+def build_msg(p, res, buy_ratio):
+    b = p["baseToken"]; pc = p.get("priceChange") or {}
+    h1 = res.get("1h")
+    head = "🔥 <b>STRONG BUY</b>" if h1 and (h1["confirm"] or h1["buy"]) else "🟢 <b>BUY</b>"
+    lines = [f"{head}  Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) BUY on 5m + 15m",
+             f"<b>{html.escape(b['symbol'])}</b> · {html.escape(b['name'])} · {p['dexId']}",
+             f"Price: ${float(p.get('priceUsd') or 0):.8g}",
+             f"MC/FDV: {fmt_usd(p.get('marketCap') or p.get('fdv'))} | Liq: {fmt_usd(p['liquidity']['usd'])}",
+             f"Vol 24h: {fmt_usd(p['volume'].get('h24'))} | 1h Buy/Sell: {buy_ratio:.2f}",
+             f"Δ 5m {pc.get('m5', 0)}% · 1h {pc.get('h1', 0)}% · 6h {pc.get('h6', 0)}% · 24h {pc.get('h24', 0)}%",
+             ""]
+    for tf, a in res.items():
+        if not a: lines.append(f"{tf}: no data"); continue
+        tags = ("🟢 BUY cross" if a["buy"] else "🟢 K>D" if a["confirm"] else "🔴") + \
+               (" · EMA↑" if a["ema_up"] else "") + \
+               (f" · ⚡vol x{a['vol_x']:.1f}" if a["vol_x"] >= VOL_SPIKE_X else "")
+        lines.append(f"<code>{tf:>3}</code> K {a['k']:.0f} / D {a['d']:.0f} · {tags} · RSI {a['rsi']:.0f}")
+    lines += ["",
+              f"<code>{b['address']}</code>",
+              f"<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a> · "
+              f"<a href='https://solscan.io/token/{b['address']}'>Solscan</a> · "
+              f"<a href='https://rugcheck.xyz/tokens/{b['address']}'>RugCheck</a>",
+              "<i>Not financial advice. DYOR.</i>"]
+    return "\n".join(lines)
+
+# ---------- Cooldown memory (kept between runs by GitHub cache) ----------
+def load_state():
+    try: return json.load(open(STATE_FILE))
+    except Exception: return {}
+
+def save_state(st):
+    now = time.time()
+    st = {k: v for k, v in st.items() if now - v < 24 * 3600}
+    json.dump(st, open(STATE_FILE, "w"))
+
+# ---------- One scan ----------
+def main():
+    if not TG_TOKEN or not TG_CHAT_ID:
+        print("Missing TG_TOKEN / TG_CHAT_ID secrets"); return
+    last_alert = load_state()
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        tg_send("🤖 GitHub scanner running ✅ (manual test)")
+    t0 = time.time()
+    cands = get_candidates()
+    print(f"[{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M:%S}] {len(cands)} coins passed filters")
+    table, n_sent = [], 0
+    for p in cands:
+        tok = p["baseToken"]["address"]
+        tx = (p.get("txns") or {}).get("h1") or {}
+        buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
+        res = {"5m": None, "15m": None, "1h": None}
+        row = {"symbol": p["baseToken"]["symbol"], "buy/sell": round(buy_ratio, 2)}
+        if buy_ratio >= MIN_BUY_RATIO:
+            res["5m"] = analyze(candles(p["pairAddress"], "5m"))
+            if res["5m"] and res["5m"]["buy"]:                       # only check 15m if 5m crossed
+                res["15m"] = analyze(candles(p["pairAddress"], "15m"))
+                if res["15m"] and res["15m"]["buy"]:                 # 1h only for info
+                    res["1h"] = analyze(candles(p["pairAddress"], "1h"))
+        ok = bool(res["5m"] and res["5m"]["buy"] and res["15m"] and res["15m"]["buy"])
+        row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' BUY' if a['buy'] else ''}" if a else "-"
+                    for tf, a in res.items()})
+        row["signal"] = ok
+        table.append(row)
+        if ok and time.time() - last_alert.get(tok, 0) > COOLDOWN_MIN * 60:
+            tg_send(build_msg(p, res, buy_ratio))
+            last_alert[tok] = time.time(); n_sent += 1
+    if table:
+        print(pd.DataFrame(table).to_string(index=False))
+    save_state(last_alert)
+    print(f"Sent {n_sent} signal(s) · scan took {time.time()-t0:.0f}s")
+
+if __name__ == "__main__":
+    main()
