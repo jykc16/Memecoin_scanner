@@ -1,5 +1,5 @@
 # Solana memecoin scanner -> Telegram. Runs one scan per GitHub Actions run.
-# Signals: 5m Stochastic (5,3,2) oversold BUY cross + big-drop alerts (5m / 1h).
+# Signals: 5m Stochastic (5,3,2) %K at/below 20 (oversold) + big-drop alerts.
 import os, json, time, html, requests, pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -142,6 +142,7 @@ def analyze(df):
     vavg = v.iloc[-21:-1].mean()
     return {
         "buy": bool(buy),
+        "oversold": bool(k.iloc[-1] <= STOCH_OVERSOLD),
         "confirm": bool(k.iloc[-1] > d.iloc[-1] and k.iloc[-1] < STOCH_OVERBOUGHT),
         "k": float(k.iloc[-1]), "d": float(d.iloc[-1]),
         "rsi": float(rsi(c).iloc[-1]),
@@ -166,8 +167,9 @@ def fmt_usd(x):
 def build_msg(p, res, buy_ratio):
     b = p["baseToken"]; pc = p.get("priceChange") or {}
     m15 = res.get("15m")
-    head = "🔥 <b>STRONG BUY</b>" if m15 and (m15["confirm"] or m15["buy"]) else "🟢 <b>BUY</b>"
-    lines = [f"{head}  5m Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) oversold BUY cross",
+    k5 = res["5m"]["k"]
+    head = "🔥 <b>OVERSOLD 5m + 15m</b>" if m15 and m15["oversold"] else "🟡 <b>OVERSOLD 5m</b>"
+    lines = [f"{head}  Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) %K {k5:.0f} (≤ {STOCH_OVERSOLD})",
              f"<b>{html.escape(b['symbol'])}</b> · {html.escape(b['name'])} · {p['dexId']}",
              f"Price: ${float(p.get('priceUsd') or 0):.8g}",
              f"MC/FDV: {fmt_usd(p.get('marketCap') or p.get('fdv'))} | Liq: {fmt_usd(p['liquidity']['usd'])}",
@@ -176,7 +178,7 @@ def build_msg(p, res, buy_ratio):
              ""]
     for tf, a in res.items():
         if not a: lines.append(f"{tf}: no data"); continue
-        tags = ("🟢 BUY cross" if a["buy"] else "🟢 K>D" if a["confirm"] else "🔴") + \
+        tags = ("🟡 oversold" if a["oversold"] else "🟢 K>D" if a["confirm"] else "🔴") + (" · cross up" if a["buy"] else "") + \
                (" · EMA↑" if a["ema_up"] else "") + \
                (f" · ⚡vol x{a['vol_x']:.1f}" if a["vol_x"] >= VOL_SPIKE_X else "")
         lines.append(f"<code>{tf:>3}</code> K {a['k']:.0f} / D {a['d']:.0f} · {tags} · RSI {a['rsi']:.0f}")
@@ -253,13 +255,12 @@ def main():
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
         res = {"5m": None, "15m": None, "1h": None}
         row = {"symbol": p["baseToken"]["symbol"], "buy/sell": round(buy_ratio, 2)}
-        if buy_ratio >= MIN_BUY_RATIO:
-            res["5m"] = analyze(candles(p["pairAddress"], "5m"))
-            if res["5m"] and res["5m"]["buy"]:                       # 15m + 1h only for info
-                res["15m"] = analyze(candles(p["pairAddress"], "15m"))
-                res["1h"] = analyze(candles(p["pairAddress"], "1h"))
-        ok = bool(res["5m"] and res["5m"]["buy"])                    # 5m oversold BUY cross
-        row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' BUY' if a['buy'] else ''}" if a else "-"
+        res["5m"] = analyze(candles(p["pairAddress"], "5m"))
+        if res["5m"] and res["5m"]["oversold"]:                      # 15m + 1h only for info
+            res["15m"] = analyze(candles(p["pairAddress"], "15m"))
+            res["1h"] = analyze(candles(p["pairAddress"], "1h"))
+        ok = bool(res["5m"] and res["5m"]["oversold"])               # 5m %K <= 20 (oversold)
+        row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
                     for tf, a in res.items()})
         row["signal"] = ok
         table.append(row)
