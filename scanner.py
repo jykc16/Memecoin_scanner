@@ -1,5 +1,5 @@
 # Solana memecoin scanner -> Telegram. Runs one scan per GitHub Actions run.
-# Signals: 5m Stochastic (5,3,2) %K at/below 20 (oversold) + big-drop alerts.
+# Signals: Stochastic (5,3,2) %K at/below 20 (oversold) on 5m / 15m / 1h + big-drop alerts.
 import os, json, time, html, requests, pandas as pd
 from datetime import datetime, timezone, timedelta
 
@@ -164,12 +164,11 @@ def fmt_usd(x):
     x = float(x or 0)
     return f"${x/1e6:.2f}M" if x >= 1e6 else f"${x/1e3:.1f}K" if x >= 1e3 else f"${x:.2f}"
 
-def build_msg(p, res, buy_ratio):
+def build_msg(p, res, buy_ratio, os_tfs):
     b = p["baseToken"]; pc = p.get("priceChange") or {}
-    m15 = res.get("15m")
-    k5 = res["5m"]["k"]
-    head = "🔥 <b>OVERSOLD 5m + 15m</b>" if m15 and m15["oversold"] else "🟡 <b>OVERSOLD 5m</b>"
-    lines = [f"{head}  Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) %K {k5:.0f} (≤ {STOCH_OVERSOLD})",
+    icon = "🔥🔥" if len(os_tfs) == 3 else "🔥" if len(os_tfs) == 2 else "🟡"
+    head = f"{icon} <b>OVERSOLD {' + '.join(os_tfs)}</b>"
+    lines = [f"{head}  Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) %K ≤ {STOCH_OVERSOLD}",
              f"<b>{html.escape(b['symbol'])}</b> · {html.escape(b['name'])} · {p['dexId']}",
              f"Price: ${float(p.get('priceUsd') or 0):.8g}",
              f"MC/FDV: {fmt_usd(p.get('marketCap') or p.get('fdv'))} | Liq: {fmt_usd(p['liquidity']['usd'])}",
@@ -255,18 +254,18 @@ def main():
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
         res = {"5m": None, "15m": None, "1h": None}
         row = {"symbol": p["baseToken"]["symbol"], "buy/sell": round(buy_ratio, 2)}
-        res["5m"] = analyze(candles(p["pairAddress"], "5m"))
-        if res["5m"] and res["5m"]["oversold"]:                      # 15m + 1h only for info
-            res["15m"] = analyze(candles(p["pairAddress"], "15m"))
-            res["1h"] = analyze(candles(p["pairAddress"], "1h"))
-        ok = bool(res["5m"] and res["5m"]["oversold"])               # 5m %K <= 20 (oversold)
+        for tf in TIMEFRAMES:
+            res[tf] = analyze(candles(p["pairAddress"], tf))
+        os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
+        ok = bool(os_tfs)
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
                     for tf, a in res.items()})
         row["signal"] = ok
         table.append(row)
-        if ok and time.time() - last_alert.get(tok, 0) > COOLDOWN_MIN * 60:
-            tg_send(build_msg(p, res, buy_ratio))
-            last_alert[tok] = time.time(); n_sent += 1
+        key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
+        if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
+            tg_send(build_msg(p, res, buy_ratio, os_tfs))
+            last_alert[key] = time.time(); n_sent += 1
     if table:
         print(pd.DataFrame(table).to_string(index=False))
     save_state(last_alert, last_price)
