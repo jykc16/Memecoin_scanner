@@ -164,7 +164,8 @@ BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
 # Dip buy: 1h price drop, bought only if the 1h trend is still UP or price is at SUPPORT
 DIP_BUY       = True
 DIP_MIN_PCT   = 10      # 1h drop of at least 10%...
-DIP_MAX_PCT   = 20      # ...but not more than 20% (bigger = possible rug/crash, skip)
+DIP_MAX_PCT   = 20      # 10-20% drop: buy if 1h uptrend OR at support
+                        # more than 20% drop: buy ONLY if price is at a support zone
 
 def uptrend_1h(df):
     """1h uptrend = EMA21 above EMA50 and EMA50 rising (trend intact even after a dip)."""
@@ -339,9 +340,10 @@ def main():
             res[tf] = analyze(dfs[tf])
         os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
         ok = bool(os_tfs)
-        dip = -DIP_MAX_PCT <= h1 <= -DIP_MIN_PCT if DIP_BUY else False
+        dip = h1 <= -DIP_MIN_PCT if DIP_BUY else False
+        big_dip = h1 < -DIP_MAX_PCT
         zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price) if (ok or dip) else None
-        trend_up = uptrend_1h(dfs["1h"]) if dip else False
+        trend_up = uptrend_1h(dfs["1h"]) if dip and not big_dip else False   # big drop: support only
         if dip and (trend_up or zone):
             why = "uptrend" if trend_up else "support"
             if trend_up and zone: why = "uptrend + support"
