@@ -2,7 +2,7 @@
 # 1) Paste your Telegram bot token and chat ID below (keep the quotes).
 # 2) Double-click start_scanner.bat
 # Do NOT upload this file back to GitHub after adding your token.
-import os, time, traceback
+import os, time, traceback, threading
 
 TG_TOKEN   = "PASTE_YOUR_BOT_TOKEN_HERE"
 TG_CHAT_ID = "PASTE_YOUR_CHAT_ID_HERE"
@@ -18,22 +18,31 @@ import requests
 DAILY_SUMMARY_HOUR = 21     # daily P&L summary at 9pm (Malaysia time); None to turn off
 _offset = None
 
-def check_commands():
+def check_commands(wait=0):
     """Reply to /pnl typed in Telegram."""
     global _offset
     try:
         r = requests.get(f"https://api.telegram.org/bot{TG_TOKEN}/getUpdates",
-                         params={"timeout": 0, "offset": _offset}, timeout=15).json()
+                         params={"timeout": wait, "offset": _offset}, timeout=wait + 15).json()
     except Exception:
-        return
+        time.sleep(5); return
+    if not r.get("ok"):
+        print("Telegram getUpdates error:", r.get("description")); time.sleep(10); return
     for u in r.get("result", []):
         _offset = u["update_id"] + 1
         m = u.get("message") or {}
-        if str((m.get("chat") or {}).get("id")) != str(TG_CHAT_ID): continue
+        chat_id = str((m.get("chat") or {}).get("id"))
         txt = (m.get("text") or "").strip().lower()
+        if chat_id != str(TG_CHAT_ID).strip():
+            print(f"Ignored message from chat {chat_id} (TG_CHAT_ID is {TG_CHAT_ID})")
+            continue
+        print("Command:", txt)
         if txt.startswith("/pnl") or txt in ("pnl", "p&l", "summary"):
-            import paper
-            scanner.tg_send(paper.report() if PAPER_TRADING else "Paper trading is OFF")
+            try:
+                import paper
+                scanner.tg_send(paper.report() if PAPER_TRADING else "Paper trading is OFF")
+            except Exception as e:
+                scanner.tg_send(f"Error making report: {e}")
         elif txt.startswith("/help") or txt == "/start":
             scanner.tg_send("Commands:\n/pnl - paper trading profit & loss summary")
 
@@ -49,7 +58,17 @@ def daily_summary():
         scanner.tg_send("🌙 Daily summary\n" + paper.report())
         open(flag, "w").write(now.strftime("%Y-%m-%d"))
 
+def command_listener():     # runs in the background, answers /pnl within seconds, even during a scan
+    while True:
+        try: check_commands(wait=25)
+        except Exception: traceback.print_exc(); time.sleep(5)
+
 check_commands()            # skip old messages sent while the scanner was off
+try:                        # show /pnl in the bot's menu button
+    requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
+                  json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"}]})
+except Exception: pass
+threading.Thread(target=command_listener, daemon=True).start()
 scanner.tg_send("💻 Memecoin scanner started on PC ✅ · every %d min%s" % (SCAN_EVERY_MIN, " · 🧪 paper trading ON · type /pnl for P&L" if PAPER_TRADING else ""))
 while True:
     t0 = time.time()
@@ -60,7 +79,4 @@ while True:
     daily_summary()
     wait = max(10, SCAN_EVERY_MIN * 60 - (time.time() - t0))
     print(f"Next scan in {wait/60:.1f} min  (close this window to stop)\n")
-    end = time.time() + wait
-    while time.time() < end:            # answer /pnl while waiting
-        check_commands()
-        time.sleep(10)
+    time.sleep(wait)
