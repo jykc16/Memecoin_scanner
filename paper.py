@@ -95,7 +95,7 @@ def _buy(pos, price, sol):
     pos["avg"] = pos["sol_in"] / pos["tokens"]          # break-even price incl. fees
     pos["last_buy"] = price
 
-def update(signals, prices, send, link):
+def update(signals, prices, send, link, active=None):
     """signals: list of (pair, oversold_tfs). prices: {token: (price, pair)} for every coin we can see."""
     st = _load(); now = time.time()
 
@@ -125,7 +125,12 @@ def update(signals, prices, send, link):
                  f"{link(pair, tok)}\n{_summary(st)}")
             continue
         drop = (price / pos["last_buy"] - 1) * 100
-        if drop <= -DCA_STEP_PCT and pos["adds"] < MAX_ADDS and st["cash"] >= ADD_SOL:
+        still_active = active is None or tok in active        # no averaging down into a dead/rugged coin
+        if drop <= -DCA_STEP_PCT and not still_active and not pos.get("warned_inactive"):
+            pos["warned_inactive"] = True
+            send(f"⏸ <b>PAPER</b> {html.escape(pos['sym'])} no longer active (low volume/liquidity) · "
+                 f"no more adds, waiting for TP or stop loss")
+        if drop <= -DCA_STEP_PCT and still_active and pos["adds"] < MAX_ADDS and st["cash"] >= ADD_SOL:
             _buy(pos, price, ADD_SOL); pos["adds"] += 1; pos["peak"] = -999
             st["cash"] -= ADD_SOL
             send(f"➕ <b>PAPER ADD</b> {html.escape(pos['sym'])}  {drop:.1f}% from last buy\n"

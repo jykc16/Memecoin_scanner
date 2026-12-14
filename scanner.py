@@ -14,6 +14,11 @@ MIN_FDV   = 100_000
 MIN_AGE_H = 24
 MIN_VOL24 = 100_000
 
+# "Active" coin = still trading right now (on top of the DexScreener filters above)
+MIN_VOL_1H   = 10_000   # at least $10K volume in the last hour
+MIN_TXNS_1H  = 100      # at least 100 buys+sells in the last hour
+MIN_TXNS_5M  = 5        # at least 5 buys+sells in the last 5 minutes
+
 TRENDING_PAGES = 3      # 20 pools per page (GeckoTerminal trending, 6h)
 MAX_TOKENS     = 25     # max coins to check per scan
 COOLDOWN_MIN   = 60     # don't re-alert the same coin within this time
@@ -94,7 +99,15 @@ def passes(p):
     vol  = (p.get("volume") or {}).get("h24") or 0
     born = p.get("pairCreatedAt") or 0
     age_h = (time.time() * 1000 - born) / 3.6e6 if born else 0
-    return liq >= MIN_LIQ and fdv >= MIN_FDV and vol >= MIN_VOL24 and age_h >= MIN_AGE_H
+    return (liq >= MIN_LIQ and fdv >= MIN_FDV and vol >= MIN_VOL24 and age_h >= MIN_AGE_H
+            and is_active(p))
+
+def is_active(p):
+    v1h = (p.get("volume") or {}).get("h1") or 0
+    tx = p.get("txns") or {}
+    t1h = sum((tx.get("h1") or {}).get(k, 0) for k in ("buys", "sells"))
+    t5m = sum((tx.get("m5") or {}).get(k, 0) for k in ("buys", "sells"))
+    return v1h >= MIN_VOL_1H and t1h >= MIN_TXNS_1H and t5m >= MIN_TXNS_5M
 
 def get_candidates():
     pairs = ds_pairs(trending_pool_addrs()) + ds_boosted_pairs()
@@ -325,13 +338,15 @@ PAPER_TRADING = os.environ.get("PAPER_TRADING") == "1"
 def run_paper(cands, signals):
     import paper
     prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in cands}
+    active = set(prices)                               # passed all filters this scan
     held = paper._load()["open"]
     missing = [o["pair"] for t, o in held.items() if t not in prices]
     for p in ds_pairs(missing):                       # coins we hold that left the trending list
         prices[p["baseToken"]["address"]] = (float(p.get("priceUsd") or 0), p["pairAddress"])
+        if passes(p): active.add(p["baseToken"]["address"])
     link = lambda pair, tok: (f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · "
                               f"<code>{tok}</code>")
-    st = paper.update(signals, prices, tg_send, link)
+    st = paper.update(signals, prices, tg_send, link, active)
     print("PAPER:", paper._summary(st))
 
 # ---------- One scan ----------
