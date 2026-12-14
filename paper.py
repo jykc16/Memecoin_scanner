@@ -134,7 +134,9 @@ def update(signals, prices, send, link):
                  f"{link(pair, tok)}")
 
     # 2) new entries
-    for p, tfs in signals:
+    for sig in signals:
+        p, tfs = sig[0], sig[1]
+        zone = sig[2] if len(sig) > 2 else None
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
         if st["cash"] < ENTRY_SOL: continue                  # fake wallet empty
@@ -146,7 +148,7 @@ def update(signals, prices, send, link):
         st["cash"] -= ENTRY_SOL
         st["open"][tok] = pos
         send(f"🧪 <b>PAPER BUY</b> {html.escape(pos['sym'])}  {ENTRY_SOL} SOL @ ${price:.8g}\n"
-             f"Oversold: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
+             f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Oversold: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
              f"{link(p['pairAddress'], tok)}\n{_summary(st)}")
 
     _save(st)

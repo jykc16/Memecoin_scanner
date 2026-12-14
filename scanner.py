@@ -150,6 +150,57 @@ def analyze(df):
         "vol_x": float(v.iloc[-1] / vavg) if vavg else 0.0,
     }
 
+# ---------- Support zones ----------
+# Support = price level where several swing lows bounced (like ADAM ~150-175K),
+# or an old swing high that price broke above and is now retesting (like AgenC ~2.2-2.4M).
+SUPPORT_TFS     = ("15m", "1h")  # candles used to find zones (15m ≈ last 25h, 1h ≈ last 4 days)
+PIVOT_N         = 3     # swing low/high = lowest/highest of 3 candles each side
+ZONE_PCT        = 4     # levels within 4% of each other form one zone
+MIN_TOUCHES     = 2     # zone needs at least 2 bounces (a broken old high counts as 2)
+NEAR_PCT        = 3     # "at support" = price inside the zone or up to 3% above it
+BELOW_PCT       = 3     # ...or dipped up to 3% below it (wick into support)
+BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
+
+def _pivots(df):
+    lo, hi = df["l"].astype(float).values, df["h"].astype(float).values
+    c = df["c"].astype(float).values
+    levels = []
+    for i in range(PIVOT_N, len(df) - PIVOT_N):
+        w = slice(i - PIVOT_N, i + PIVOT_N + 1)
+        if lo[i] == lo[w].min() and lo[i] < lo[i - 1]:
+            levels.append((lo[i], 1, "bounce"))
+        if hi[i] == hi[w].max() and hi[i] > hi[i - 1] and (c[i + 1:] > hi[i] * 1.02).any():   # old high that got broken
+            levels.append((hi[i], 2, "flip"))
+    return levels
+
+def find_support(dfs, price):
+    """Return the support zone the price is sitting on, or None."""
+    levels = []
+    for df in dfs:
+        if df is not None and len(df) > 2 * PIVOT_N + 5:
+            levels += _pivots(df)
+    if not levels or price <= 0: return None
+    levels.sort(key=lambda x: x[0])
+    zones, cur = [], [levels[0]]
+    for lv in levels[1:]:
+        if lv[0] <= cur[0][0] * (1 + ZONE_PCT / 100): cur.append(lv)
+        else: zones.append(cur); cur = [lv]
+    zones.append(cur)
+    best = None
+    for z in zones:
+        lo, hi = z[0][0], z[-1][0]
+        touches = sum(w for _, w, _ in z)
+        if touches < MIN_TOUCHES: continue
+        if lo * (1 - BELOW_PCT / 100) <= price <= hi * (1 + NEAR_PCT / 100):
+            kind = "flip" if any(k == "flip" for *_, k in z) else "bounce"
+            cand = {"low": lo, "high": hi, "touches": touches, "kind": kind}
+            if best is None or touches > best["touches"]: best = cand
+    return best
+
+def support_text(z):
+    kind = "old high → support" if z["kind"] == "flip" else f"{z['touches']} bounces"
+    return f"📍 <b>At support</b> ${z['low']:.8g}–${z['high']:.8g} ({kind})"
+
 # ---------- Telegram ----------
 def tg_send(text):
     try:
@@ -164,10 +215,10 @@ def fmt_usd(x):
     x = float(x or 0)
     return f"${x/1e6:.2f}M" if x >= 1e6 else f"${x/1e3:.1f}K" if x >= 1e3 else f"${x:.2f}"
 
-def build_msg(p, res, buy_ratio, os_tfs):
+def build_msg(p, res, buy_ratio, os_tfs, zone=None):
     b = p["baseToken"]; pc = p.get("priceChange") or {}
     icon = "🔥🔥" if len(os_tfs) == 3 else "🔥" if len(os_tfs) == 2 else "🟡"
-    head = f"{icon} <b>OVERSOLD {' + '.join(os_tfs)}</b>"
+    head = f"{icon} <b>OVERSOLD {' + '.join(os_tfs)}</b>" + ("  🎯" if zone else "")
     lines = [f"{head}  Stoch({STOCH_K},{STOCH_SMOOTH},{STOCH_D}) %K ≤ {STOCH_OVERSOLD}",
              f"<b>{html.escape(b['symbol'])}</b> · {html.escape(b['name'])} · {p['dexId']}",
              f"Price: ${float(p.get('priceUsd') or 0):.8g}",
@@ -181,6 +232,7 @@ def build_msg(p, res, buy_ratio, os_tfs):
                (" · EMA↑" if a["ema_up"] else "") + \
                (f" · ⚡vol x{a['vol_x']:.1f}" if a["vol_x"] >= VOL_SPIKE_X else "")
         lines.append(f"<code>{tf:>3}</code> K {a['k']:.0f} / D {a['d']:.0f} · {tags} · RSI {a['rsi']:.0f}")
+    if zone: lines += ["", support_text(zone)]
     lines += ["",
               f"<code>{b['address']}</code>",
               f"<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a> · "
@@ -269,18 +321,23 @@ def main():
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
         res = {"5m": None, "15m": None, "1h": None}
         row = {"symbol": p["baseToken"]["symbol"], "buy/sell": round(buy_ratio, 2)}
+        dfs = {}
         for tf in TIMEFRAMES:
-            res[tf] = analyze(candles(p["pairAddress"], tf))
+            dfs[tf] = candles(p["pairAddress"], tf)
+            res[tf] = analyze(dfs[tf])
         os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
         ok = bool(os_tfs)
+        zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price) if ok else None
+        row["support"] = f"{zone['low']:.3g}-{zone['high']:.3g}" if zone else "-"
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
                     for tf, a in res.items()})
         row["signal"] = ok
         table.append(row)
-        if ok: signals.append((p, os_tfs))
+        if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
+            signals.append((p, os_tfs, zone))           # paper BUY candidates
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
-            tg_send(build_msg(p, res, buy_ratio, os_tfs))
+            tg_send(build_msg(p, res, buy_ratio, os_tfs, zone))
             last_alert[key] = time.time(); n_sent += 1
     if table:
         print(pd.DataFrame(table).to_string(index=False))
