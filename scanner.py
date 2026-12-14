@@ -175,13 +175,13 @@ BELOW_PCT       = 3     # ...or dipped up to 3% below it (wick into support)
 BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
 
 # Dip buy: 1h price drop, bought only if the 1h trend is still UP or price is at SUPPORT
-DIP_BUY       = True
+DIP_BUY       = False   # turned off
 DIP_MIN_PCT   = 10      # 1h drop of at least 10%...
 DIP_MAX_PCT   = 20      # 10-20% drop: buy if 1h uptrend OR at support
                         # more than 20% drop: buy ONLY if price is at a support zone
 
 # Sudden drop: price falls fast within the last few 5m candles (buy only if uptrend or support)
-SUDDEN_DROP     = True
+SUDDEN_DROP     = False   # turned off
 SUDDEN_PCT      = 10    # fell 10%+ from the high of...
 SUDDEN_CANDLES  = 3     # ...the last 3 closed 5m candles (about 15 minutes)
 
