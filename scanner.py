@@ -167,6 +167,38 @@ DIP_MIN_PCT   = 10      # 1h drop of at least 10%...
 DIP_MAX_PCT   = 20      # 10-20% drop: buy if 1h uptrend OR at support
                         # more than 20% drop: buy ONLY if price is at a support zone
 
+# Sudden drop: price falls fast within the last few 5m candles (buy only if uptrend or support)
+SUDDEN_DROP     = True
+SUDDEN_PCT      = 10    # fell 10%+ from the high of...
+SUDDEN_CANDLES  = 3     # ...the last 3 closed 5m candles (about 15 minutes)
+
+# Pump then pull back: price pumped, now retraced into the 38%-62% "golden" zone of the pump
+PUMP_PULLBACK   = True
+PUMP_MIN_PCT    = 30    # pump of at least +30% (low -> high)...
+PUMP_LOOKBACK   = 24    # ...within the last 24 x 15m candles (6 hours)
+FIB_MIN, FIB_MAX = 0.382, 0.618   # pulled back 38%-62% of the pump (more = pump failed, skip)
+
+def sudden_drop(df5, price):
+    if df5 is None or len(df5) < SUDDEN_CANDLES or price <= 0: return None
+    hi = df5["h"].astype(float).iloc[-SUDDEN_CANDLES:].max()
+    chg = (price / hi - 1) * 100
+    return chg if chg <= -SUDDEN_PCT else None
+
+def pump_pullback(df15, price):
+    if df15 is None or len(df15) < PUMP_LOOKBACK or price <= 0: return None
+    d = df15.iloc[-PUMP_LOOKBACK:]
+    h, l = d["h"].astype(float).values, d["l"].astype(float).values
+    ih = int(h.argmax())
+    if ih == 0: return None
+    il = int(l[:ih + 1].argmin())
+    low, high = l[il], h[ih]
+    pump = (high / low - 1) * 100
+    if pump < PUMP_MIN_PCT or price >= high: return None
+    retr = (high - price) / (high - low)
+    if FIB_MIN <= retr <= FIB_MAX:
+        return {"pump": pump, "retr": retr * 100, "low": low, "high": high}
+    return None
+
 def uptrend_1h(df):
     """1h uptrend = EMA21 above EMA50 and EMA50 rising (trend intact even after a dip)."""
     if df is None or len(df) < 60: return False
@@ -357,6 +389,35 @@ def main():
                        + ("📈 1h trend still up (EMA21 > EMA50)\n" if trend_up else "")
                        + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                 tg_send(msg); last_alert[dkey] = time.time(); n_sent += 1
+        # ---- sudden drop (5m) ----
+        sd = sudden_drop(dfs["5m"], price) if SUDDEN_DROP else None
+        if sd is not None:
+            if zone is None: zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price)
+            up = uptrend_1h(dfs["1h"])
+            if up or zone:
+                why = " + ".join(x for x, y in (("uptrend", up), ("support", zone)) if y)
+                signals.append((p, [f"sudden drop {sd:.0f}% in 15m ({why})"], zone))
+                if time.time() - last_alert.get(tok + ":sudden", 0) > COOLDOWN_MIN * 60:
+                    tg_send(f"⚡ <b>SUDDEN DROP BUY SETUP</b>  {sd:+.1f}% in ~15 min · {why}\n"
+                            f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
+                            f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
+                            + (support_text(zone) + "\n" if zone else "")
+                            + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
+                    last_alert[tok + ":sudden"] = time.time(); n_sent += 1
+        # ---- pump then pull back (15m) ----
+        pb = pump_pullback(dfs["15m"], price) if PUMP_PULLBACK else None
+        if pb:
+            if zone is None: zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price)
+            signals.append((p, [f"pump +{pb['pump']:.0f}% → pullback {pb['retr']:.0f}%"], zone))
+            if time.time() - last_alert.get(tok + ":pump", 0) > COOLDOWN_MIN * 60:
+                tg_send(f"🚀 <b>PUMP PULLBACK SETUP</b>  pumped +{pb['pump']:.0f}%, pulled back {pb['retr']:.0f}%\n"
+                        f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
+                        f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
+                        f"Pump ${pb['low']:.8g} → ${pb['high']:.8g} · buy zone 38–62% retrace\n"
+                        + (support_text(zone) + "\n" if zone else "")
+                        + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
+                last_alert[tok + ":pump"] = time.time(); n_sent += 1
+        row["setup"] = " ".join(x for x, y in (("SUDDEN", sd is not None), ("PUMP-PB", pb)) if y) or "-"
         row["dip"] = (f"{h1:.0f}% " + ("UP" if trend_up else "") + ("SUP" if zone else "")) if dip else "-"
         row["support"] = f"{zone['low']:.3g}-{zone['high']:.3g}" if zone else "-"
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
