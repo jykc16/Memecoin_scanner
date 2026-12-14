@@ -3,6 +3,8 @@
 # DCA_STEP_PCT below the last buy; sell everything when price is TP_MIN_PCT..TP_MAX_PCT
 # above the AVERAGE price (trailing between them). No stop loss.
 import json, time, html
+from datetime import datetime, timezone, timedelta
+MYT = timezone(timedelta(hours=8))
 
 ENTRY_SOL     = 0.5     # first buy
 ADD_SOL       = 0.5     # each average-down buy
@@ -22,6 +24,49 @@ def _load():
 
 def _save(st):
     json.dump(st, open(STATE_FILE, "w"), indent=1)
+    try:                                              # Excel-friendly history of closed trades
+        with open("paper_history.csv", "w", encoding="utf-8-sig") as f:
+            f.write("Opened,Closed,Coin,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
+            for c in st["closed"]:
+                f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c['sol_in']:.2f},{c['adds']},"
+                        f"{c['gain_pct']:.2f},{c['pnl_sol']:.4f},{(c['closed']-c['opened'])/3600:.1f}\n")
+    except Exception as e:
+        print("CSV error:", e)
+
+def _t(ts):
+    return datetime.fromtimestamp(ts, MYT).strftime("%Y-%m-%d %H:%M")
+
+def report(st=None):
+    """Full P&L summary for Telegram (/pnl and daily summary)."""
+    st = st or _load(); now = time.time()
+    closed = st["closed"]
+    def block(name, rows):
+        if not rows: return f"<b>{name}</b>: no closed trades"
+        w = sum(1 for c in rows if c["pnl_sol"] > 0)
+        return (f"<b>{name}</b>: {len(rows)} trades · {w} win ({w/len(rows)*100:.0f}%) · "
+                f"P&L {sum(c['pnl_sol'] for c in rows):+.3f} SOL")
+    today0 = datetime.now(MYT).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    lines = ["📊 <b>PAPER TRADING P&L</b>",
+             block("Today", [c for c in closed if c["closed"] >= today0]),
+             block("7 days", [c for c in closed if c["closed"] >= now - 7 * 86400]),
+             block("All time", closed)]
+    if closed:
+        best = max(closed, key=lambda c: c["pnl_sol"]); worst = min(closed, key=lambda c: c["pnl_sol"])
+        avg_h = sum((c["closed"] - c["opened"]) / 3600 for c in closed) / len(closed)
+        lines.append(f"Best {html.escape(best['sym'])} {best['pnl_sol']:+.3f} · "
+                     f"Worst {html.escape(worst['sym'])} {worst['pnl_sol']:+.3f} · Avg hold {avg_h:.1f}h")
+    lines += ["", f"<b>Open positions ({len(st['open'])})</b>"]
+    unreal = 0.0
+    for o in st["open"].values():
+        now_px = o.get("now") or o["last_buy"]
+        val = o["tokens"] * now_px * (1 - FEE_PCT / 100)
+        unreal += val - o["sol_in"]
+        lines.append(f"• {html.escape(o['sym'])}: {o['sol_in']:.1f} SOL in · {o['adds']} adds · "
+                     f"{(val / o['sol_in'] - 1) * 100:+.1f}% · {(now - o['opened']) / 3600:.0f}h")
+    if not st["open"]: lines.append("none")
+    else: lines.append(f"Unrealized P&L {unreal:+.3f} SOL")
+    lines.append(f"\nIf you closed everything now: {sum(c['pnl_sol'] for c in closed) + unreal:+.3f} SOL")
+    return "\n".join(lines)
 
 def _summary(st):
     closed = st["closed"]
@@ -46,6 +91,7 @@ def update(signals, prices, send, link):
         if tok not in prices: continue
         price, pair = prices[tok]
         if price <= 0: continue
+        pos["now"] = price
         gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
         pos["peak"] = max(pos.get("peak", -999), gain)
         # sell at +TP_MAX, or after reaching +TP_MIN when price pulls back TP_TRAIL from its peak (still in profit)
