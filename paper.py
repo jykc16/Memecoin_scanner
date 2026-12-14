@@ -1,7 +1,8 @@
 # Paper trading (no real money). Uses real DexScreener prices.
 # Rules: buy ENTRY_SOL on an oversold signal; add ADD_SOL every time price drops
 # DCA_STEP_PCT below the last buy; sell everything when price is TP_MIN_PCT..TP_MAX_PCT
-# above the AVERAGE price (trailing between them). No stop loss.
+# above the AVERAGE price (trailing between them). Stop loss when a coin is down STOP_LOSS_SOL.
+# Starts with a START_BALANCE fake wallet; no buy or add without enough fake SOL.
 import json, time, html
 from datetime import datetime, timezone, timedelta
 MYT = timezone(timedelta(hours=8))
@@ -14,21 +15,31 @@ TP_MIN_PCT    = 5       # take-profit zone starts at +5% over average price
 TP_MAX_PCT    = 10      # always sell at +10%
 TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
 MAX_OPEN      = 5       # max coins held at the same time
+START_BALANCE = 10.0    # fake SOL wallet to start with
+STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
 STATE_FILE    = "paper_trades.json"
 
 def _load():
-    try: return json.load(open(STATE_FILE))
-    except Exception: return {"open": {}, "closed": []}
+    try: st = json.load(open(STATE_FILE))
+    except Exception: st = {"open": {}, "closed": []}
+    if "cash" not in st:                              # start (or upgrade old file) with a fake wallet
+        st["cash"] = START_BALANCE + sum(c["pnl_sol"] for c in st["closed"]) \
+                     - sum(o["sol_in"] for o in st["open"].values())
+    return st
+
+def _equity(st):
+    return st["cash"] + sum(o["tokens"] * (o.get("now") or o["last_buy"]) * (1 - FEE_PCT / 100)
+                            for o in st["open"].values())
 
 def _save(st):
     json.dump(st, open(STATE_FILE, "w"), indent=1)
     try:                                              # Excel-friendly history of closed trades
         with open("paper_history.csv", "w", encoding="utf-8-sig") as f:
-            f.write("Opened,Closed,Coin,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
+            f.write("Opened,Closed,Coin,Exit,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
             for c in st["closed"]:
-                f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c['sol_in']:.2f},{c['adds']},"
+                f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c.get('reason', 'TP')},{c['sol_in']:.2f},{c['adds']},"
                         f"{c['gain_pct']:.2f},{c['pnl_sol']:.4f},{(c['closed']-c['opened'])/3600:.1f}\n")
     except Exception as e:
         print("CSV error:", e)
@@ -47,6 +58,7 @@ def report(st=None):
                 f"P&L {sum(c['pnl_sol'] for c in rows):+.3f} SOL")
     today0 = datetime.now(MYT).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     lines = ["📊 <b>PAPER TRADING P&L</b>",
+             f"Wallet <b>{_equity(st):.2f} SOL</b> (start {START_BALANCE:g}, {(_equity(st)/START_BALANCE-1)*100:+.1f}%) · free {st['cash']:.2f} SOL",
              block("Today", [c for c in closed if c["closed"] >= today0]),
              block("7 days", [c for c in closed if c["closed"] >= now - 7 * 86400]),
              block("All time", closed)]
@@ -73,7 +85,8 @@ def _summary(st):
     wins = sum(1 for c in closed if c["pnl_sol"] > 0)
     total = sum(c["pnl_sol"] for c in closed)
     in_use = sum(o["sol_in"] for o in st["open"].values())
-    return (f"📒 Closed {len(closed)} ({wins} win) · P&L {total:+.3f} SOL · "
+    return (f"📒 Wallet {_equity(st):.2f} SOL (start {START_BALANCE:g}) · free {st['cash']:.2f}\n"
+            f"Closed {len(closed)} ({wins} win) · P&L {total:+.3f} SOL · "
             f"Open {len(st['open'])} using {in_use:.1f} SOL")
 
 def _buy(pos, price, sol):
@@ -96,20 +109,25 @@ def update(signals, prices, send, link):
         pos["peak"] = max(pos.get("peak", -999), gain)
         # sell at +TP_MAX, or after reaching +TP_MIN when price pulls back TP_TRAIL from its peak (still in profit)
         sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
-        if sell:
-            out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+        out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+        stop = out - pos["sol_in"] <= -STOP_LOSS_SOL
+        if sell or stop:
             pnl = out - pos["sol_in"]
+            st["cash"] += out
             st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl,
-                                 "gain_pct": gain, "adds": pos["adds"], "opened": pos["opened"], "closed": now})
+                                 "gain_pct": gain, "adds": pos["adds"], "opened": pos["opened"], "closed": now,
+                                 "reason": "TP" if sell else "SL"})
             del st["open"][tok]
             hrs = (now - pos["opened"]) / 3600
-            send(f"✅ <b>PAPER SELL</b> {html.escape(pos['sym'])}  {gain:+.1f}%\n"
+            title = "✅ <b>PAPER SELL (TP)</b>" if sell else "🛑 <b>PAPER STOP LOSS</b>"
+            send(f"{title} {html.escape(pos['sym'])}  {gain:+.1f}%\n"
                  f"In {pos['sol_in']:.1f} SOL ({pos['adds']} adds) · P&L {pnl:+.3f} SOL · held {hrs:.1f}h\n"
                  f"{link(pair, tok)}\n{_summary(st)}")
             continue
         drop = (price / pos["last_buy"] - 1) * 100
-        if drop <= -DCA_STEP_PCT and pos["adds"] < MAX_ADDS:
+        if drop <= -DCA_STEP_PCT and pos["adds"] < MAX_ADDS and st["cash"] >= ADD_SOL:
             _buy(pos, price, ADD_SOL); pos["adds"] += 1; pos["peak"] = -999
+            st["cash"] -= ADD_SOL
             send(f"➕ <b>PAPER ADD</b> {html.escape(pos['sym'])}  {drop:.1f}% from last buy\n"
                  f"Add #{pos['adds']} · {ADD_SOL} SOL · total in {pos['sol_in']:.1f} SOL\n"
                  f"New avg (break-even) ${pos['avg']:.8g} · now ${price:.8g}\n"
@@ -119,14 +137,16 @@ def update(signals, prices, send, link):
     for p, tfs in signals:
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
+        if st["cash"] < ENTRY_SOL: continue                  # fake wallet empty
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
                "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999}
         _buy(pos, price, ENTRY_SOL)
+        st["cash"] -= ENTRY_SOL
         st["open"][tok] = pos
         send(f"🧪 <b>PAPER BUY</b> {html.escape(pos['sym'])}  {ENTRY_SOL} SOL @ ${price:.8g}\n"
-             f"Oversold: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}%\n"
+             f"Oversold: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
              f"{link(p['pairAddress'], tok)}\n{_summary(st)}")
 
     _save(st)
