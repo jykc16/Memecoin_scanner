@@ -43,8 +43,14 @@ def check_commands(wait=0):
                 scanner.tg_send(paper.report() if PAPER_TRADING else "Paper trading is OFF")
             except Exception as e:
                 scanner.tg_send(f"Error making report: {e}")
+        elif txt.startswith("/history") or txt.startswith("/trades") or txt.startswith("/open"):
+            try:
+                import paper
+                scanner.tg_send(paper.history())
+            except Exception as e:
+                scanner.tg_send(f"Error making history: {e}")
         elif txt.startswith("/help") or txt == "/start":
-            scanner.tg_send("Commands:\n/pnl - paper trading profit & loss summary")
+            scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades")
 
 def daily_summary():
     if not PAPER_TRADING or DAILY_SUMMARY_HOUR is None: return
@@ -66,7 +72,8 @@ def command_listener():     # runs in the background, answers /pnl within second
 check_commands()            # skip old messages sent while the scanner was off
 try:                        # show /pnl in the bot's menu button
     requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
-                  json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"}]})
+                  json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
+                                     {"command": "history", "description": "Coins holding now + last trades"}]})
 except Exception: pass
 threading.Thread(target=command_listener, daemon=True).start()
 scanner.tg_send("💻 Memecoin scanner started on PC ✅ · every %d min%s" % (SCAN_EVERY_MIN, " · 🧪 paper trading ON · type /pnl for P&L" if PAPER_TRADING else ""))

@@ -47,6 +47,25 @@ def _save(st):
 def _t(ts):
     return datetime.fromtimestamp(ts, MYT).strftime("%Y-%m-%d %H:%M")
 
+def history(n=15):
+    """Every open coin with its buys, plus the last n closed trades."""
+    st = _load(); now = time.time()
+    lines = [f"🗂 <b>PAPER TRADES</b> · wallet {_equity(st):.2f} SOL (start {START_BALANCE:g})", "",
+             f"<b>Holding now ({len(st['open'])})</b>"]
+    for o in st["open"].values():
+        now_px = o.get("now") or o["last_buy"]
+        pct = (o["tokens"] * now_px * (1 - FEE_PCT / 100) / o["sol_in"] - 1) * 100
+        lines.append(f"• <b>{html.escape(o['sym'])}</b> bought {_t(o['opened'])} · {o['sol_in']:.1f} SOL "
+                     f"({o['adds']} adds) · avg ${o['avg']:.8g} · now ${now_px:.8g} · <b>{pct:+.1f}%</b>")
+    if not st["open"]: lines.append("none")
+    lines += ["", f"<b>Last {min(n, len(st['closed']))} closed</b>"]
+    for c in st["closed"][-n:][::-1]:
+        icon = "✅" if c["pnl_sol"] > 0 else "🛑"
+        lines.append(f"{icon} {html.escape(c['sym'])} · {_t(c['closed'])} · {c.get('reason', 'TP')} · "
+                     f"{c['sol_in']:.1f} SOL in · {c['pnl_sol']:+.3f} SOL ({c['gain_pct']:+.1f}%)")
+    if not st["closed"]: lines.append("none yet")
+    return "\n".join(lines)
+
 def report(st=None):
     """Full P&L summary for Telegram (/pnl and daily summary)."""
     st = st or _load(); now = time.time()
