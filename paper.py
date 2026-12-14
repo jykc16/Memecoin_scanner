@@ -37,9 +37,9 @@ def _save(st):
     json.dump(st, open(STATE_FILE, "w"), indent=1)
     try:                                              # Excel-friendly history of closed trades
         with open("paper_history.csv", "w", encoding="utf-8-sig") as f:
-            f.write("Opened,Closed,Coin,Exit,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
+            f.write("Opened,Closed,Coin,Setup,Exit,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
             for c in st["closed"]:
-                f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c.get('reason', 'TP')},{c['sol_in']:.2f},{c['adds']},"
+                f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c.get('setup', '?')},{c.get('reason', 'TP')},{c['sol_in']:.2f},{c['adds']},"
                         f"{c['gain_pct']:.2f},{c['pnl_sol']:.4f},{(c['closed']-c['opened'])/3600:.1f}\n")
     except Exception as e:
         print("CSV error:", e)
@@ -86,6 +86,8 @@ def report(st=None):
         avg_h = sum((c["closed"] - c["opened"]) / 3600 for c in closed) / len(closed)
         lines.append(f"Best {html.escape(best['sym'])} {best['pnl_sol']:+.3f} · "
                      f"Worst {html.escape(worst['sym'])} {worst['pnl_sol']:+.3f} · Avg hold {avg_h:.1f}h")
+    if closed:
+        lines += ["", "<b>By setup</b>"] + by_setup(closed)
     lines += ["", f"<b>Open positions ({len(st['open'])})</b>"]
     unreal = 0.0
     for o in st["open"].values():
@@ -107,6 +109,27 @@ def _summary(st):
     return (f"📒 Wallet {_equity(st):.2f} SOL (start {START_BALANCE:g}) · free {st['cash']:.2f}\n"
             f"Closed {len(closed)} ({wins} win) · P&L {total:+.3f} SOL · "
             f"Open {len(st['open'])} using {in_use:.1f} SOL")
+
+def _setup_name(tfs):
+    t = " ".join(tfs)
+    if "pump" in t: return "Pump pullback"
+    if "sudden" in t: return "Sudden drop"
+    if "1h dip" in t:
+        try: return "1h big drop >20%" if float(t.split("1h dip")[1].split("%")[0]) < -20 else "1h dip 10-20%"
+        except Exception: return "1h dip"
+    return "Support + oversold"
+
+def by_setup(closed):
+    rows = {}
+    for c in closed:
+        rows.setdefault(c.get("setup", "?"), []).append(c)
+    out = []
+    for name, rs in sorted(rows.items(), key=lambda x: -sum(c["pnl_sol"] for c in x[1])):
+        w = sum(1 for c in rs if c["pnl_sol"] > 0)
+        sl = sum(1 for c in rs if c.get("reason") == "SL")
+        out.append(f"• {name}: {len(rs)} trades · win {w/len(rs)*100:.0f}% · SL {sl} · "
+                   f"P&L {sum(c['pnl_sol'] for c in rs):+.3f} SOL")
+    return out
 
 def _buy(pos, price, sol):
     tokens = sol * (1 - FEE_PCT / 100) / price
@@ -135,7 +158,7 @@ def update(signals, prices, send, link, active=None):
             st["cash"] += out
             st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl,
                                  "gain_pct": gain, "adds": pos["adds"], "opened": pos["opened"], "closed": now,
-                                 "reason": "TP" if sell else "SL"})
+                                 "reason": "TP" if sell else "SL", "setup": pos.get("setup", "?")})
             del st["open"][tok]
             hrs = (now - pos["opened"]) / 3600
             title = "✅ <b>PAPER SELL (TP)</b>" if sell else "🛑 <b>PAPER STOP LOSS</b>"
@@ -167,7 +190,8 @@ def update(signals, prices, send, link, active=None):
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
-               "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999}
+               "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999,
+               "setup": _setup_name(tfs)}
         _buy(pos, price, ENTRY_SOL)
         st["cash"] -= ENTRY_SOL
         st["open"][tok] = pos
