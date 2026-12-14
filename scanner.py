@@ -222,6 +222,21 @@ def save_state(alerts, prices):
     prices = {k: v for k, v in prices.items() if now - v[0] < 24 * 3600}
     json.dump({"alerts": alerts, "prices": prices}, open(STATE_FILE, "w"))
 
+# ---------- Paper trading (PC only: set PAPER_TRADING=1) ----------
+PAPER_TRADING = os.environ.get("PAPER_TRADING") == "1"
+
+def run_paper(cands, signals):
+    import paper
+    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in cands}
+    held = paper._load()["open"]
+    missing = [o["pair"] for t, o in held.items() if t not in prices]
+    for p in ds_pairs(missing):                       # coins we hold that left the trending list
+        prices[p["baseToken"]["address"]] = (float(p.get("priceUsd") or 0), p["pairAddress"])
+    link = lambda pair, tok: (f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · "
+                              f"<code>{tok}</code>")
+    st = paper.update(signals, prices, tg_send, link)
+    print("PAPER:", paper._summary(st))
+
 # ---------- One scan ----------
 def main():
     if not TG_TOKEN or not TG_CHAT_ID:
@@ -232,7 +247,7 @@ def main():
     t0 = time.time()
     cands = get_candidates()
     print(f"[{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M:%S}] {len(cands)} coins passed filters")
-    table, n_sent = [], 0
+    table, n_sent, signals = [], 0, []
     for p in cands:
         tok = p["baseToken"]["address"]
         pc = p.get("priceChange") or {}
@@ -262,6 +277,7 @@ def main():
                     for tf, a in res.items()})
         row["signal"] = ok
         table.append(row)
+        if ok: signals.append((p, os_tfs))
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
             tg_send(build_msg(p, res, buy_ratio, os_tfs))
@@ -269,6 +285,8 @@ def main():
     if table:
         print(pd.DataFrame(table).to_string(index=False))
     save_state(last_alert, last_price)
+    if PAPER_TRADING:
+        run_paper(cands, signals)
     print(f"Sent {n_sent} signal(s) · scan took {time.time()-t0:.0f}s")
 
 if __name__ == "__main__":
