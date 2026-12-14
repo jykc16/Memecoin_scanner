@@ -148,7 +148,7 @@ def update(signals, prices, send, link):
         st["cash"] -= ENTRY_SOL
         st["open"][tok] = pos
         send(f"🧪 <b>PAPER BUY</b> {html.escape(pos['sym'])}  {ENTRY_SOL} SOL @ ${price:.8g}\n"
-             f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Oversold: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
+             f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Reason: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
              f"{link(p['pairAddress'], tok)}\n{_summary(st)}")
 
     _save(st)

@@ -161,6 +161,18 @@ NEAR_PCT        = 3     # "at support" = price inside the zone or up to 3% above
 BELOW_PCT       = 3     # ...or dipped up to 3% below it (wick into support)
 BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
 
+# Dip buy: 1h price drop, bought only if the 1h trend is still UP or price is at SUPPORT
+DIP_BUY       = True
+DIP_MIN_PCT   = 10      # 1h drop of at least 10%...
+DIP_MAX_PCT   = 20      # ...but not more than 20% (bigger = possible rug/crash, skip)
+
+def uptrend_1h(df):
+    """1h uptrend = EMA21 above EMA50 and EMA50 rising (trend intact even after a dip)."""
+    if df is None or len(df) < 60: return False
+    c = df["c"].astype(float)
+    e21, e50 = c.ewm(span=21, adjust=False).mean(), c.ewm(span=50, adjust=False).mean()
+    return bool(e21.iloc[-1] > e50.iloc[-1] and e50.iloc[-1] > e50.iloc[-10])
+
 def _pivots(df):
     lo, hi = df["l"].astype(float).values, df["h"].astype(float).values
     c = df["c"].astype(float).values
@@ -327,7 +339,23 @@ def main():
             res[tf] = analyze(dfs[tf])
         os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
         ok = bool(os_tfs)
-        zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price) if ok else None
+        dip = -DIP_MAX_PCT <= h1 <= -DIP_MIN_PCT if DIP_BUY else False
+        zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price) if (ok or dip) else None
+        trend_up = uptrend_1h(dfs["1h"]) if dip else False
+        if dip and (trend_up or zone):
+            why = "uptrend" if trend_up else "support"
+            if trend_up and zone: why = "uptrend + support"
+            signals.append((p, [f"1h dip {h1:.0f}% ({why})"], zone))
+            dkey = tok + ":dip"
+            if time.time() - last_alert.get(dkey, 0) > COOLDOWN_MIN * 60:
+                msg = (f"📉 <b>DIP BUY SETUP</b>  1h {h1:+.1f}% · {why}\n"
+                       f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
+                       f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
+                       + (support_text(zone) + "\n" if zone else "")
+                       + ("📈 1h trend still up (EMA21 > EMA50)\n" if trend_up else "")
+                       + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
+                tg_send(msg); last_alert[dkey] = time.time(); n_sent += 1
+        row["dip"] = (f"{h1:.0f}% " + ("UP" if trend_up else "") + ("SUP" if zone else "")) if dip else "-"
         row["support"] = f"{zone['low']:.3g}-{zone['high']:.3g}" if zone else "-"
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
                     for tf, a in res.items()})
