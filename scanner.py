@@ -262,7 +262,7 @@ def support_text(z):
 # ---------- Telegram ----------
 # Setup alerts (oversold, pump pullback, drop...). Setups keep working for paper trading;
 # this only decides whether their alerts are sent. False = Telegram gets only BUY / ADD / SELL.
-SEND_SETUP_ALERTS = os.environ.get("SEND_SETUP_ALERTS", "1") == "1"
+SEND_SETUP_ALERTS = os.environ.get("SEND_SETUP_ALERTS", "0") == "1"   # default OFF
 
 def alert(text):
     if SEND_SETUP_ALERTS: tg_send(text)
