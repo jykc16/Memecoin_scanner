@@ -8,9 +8,9 @@ from datetime import datetime, timezone, timedelta
 MYT = timezone(timedelta(hours=8))
 
 ENTRY_SOL     = 1.0     # first buy (4 coins x 1 SOL = 4 SOL, 6 SOL reserved for adds)
-ADD_SOL       = 0.5     # each average-down buy
+ADD_SOL       = 1.0     # each average-down buy
 DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
-MAX_ADDS      = 5       # max average-down buys per coin (total = 1 + 5 x 0.5 = 3.5 SOL)
+MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
 TP_MIN_PCT    = 5       # take-profit zone starts at +5% over average price
 TP_MAX_PCT    = 10      # always sell at +10%
 TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
