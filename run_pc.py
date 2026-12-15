@@ -9,6 +9,21 @@ TG_CHAT_ID = "PASTE_YOUR_CHAT_ID_HERE"
 PAPER_TRADING  = True       # fake trades with real prices (settings in paper.py)
 SCAN_EVERY_MIN = 5          # a new scan starts every 5 minutes (or right after the last one if it took longer)
 
+TG_TOKEN, TG_CHAT_ID = TG_TOKEN.strip(), str(TG_CHAT_ID).strip()
+import requests as _rq
+if "PASTE" in TG_TOKEN or "PASTE" in TG_CHAT_ID:
+    print("\n[ERROR] Open run_pc.py in Notepad and paste your bot token and chat ID inside the quotes.\n")
+    input("Press Enter to close..."); raise SystemExit
+try:
+    _me = _rq.get(f"https://api.telegram.org/bot{TG_TOKEN}/getMe", timeout=15).json()
+except Exception as e:
+    _me = {"ok": True}; print("Could not reach Telegram to check the token:", e)
+if not _me.get("ok"):
+    print("\n[ERROR] Telegram says the bot token is wrong:", _me.get("description"))
+    print("Copy the token again from @BotFather (send /mybots -> your bot -> API Token)")
+    print("and paste it into run_pc.py inside the quotes, with no spaces.\n")
+    input("Press Enter to close..."); raise SystemExit
+print("Telegram bot OK:", (_me.get("result") or {}).get("username", ""))
 os.environ["TG_TOKEN"], os.environ["TG_CHAT_ID"] = TG_TOKEN, TG_CHAT_ID
 os.environ["PAPER_TRADING"] = "1" if PAPER_TRADING else "0"
 os.chdir(os.path.dirname(os.path.abspath(__file__)))   # keep alerts.json next to this file
