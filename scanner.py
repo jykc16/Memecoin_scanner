@@ -212,8 +212,35 @@ def pump_pullback(df15, price):
         return {"pump": pump, "retr": retr * 100, "low": low, "high": high}
     return None
 
-def uptrend_1h(df):
-    """1h uptrend = EMA21 above EMA50 and EMA50 rising (trend intact even after a dip)."""
+SUPPORT_NEEDS_UPTREND = True   # Support + oversold buys only when the trend is up
+
+# Rug check (RugCheck public API) before every paper buy
+RUG_CHECK       = True
+RUG_BLOCK_WORDS = ("mint authority", "freeze authority", "lp unlocked", "copycat", "large lp unlocked")
+_rug_cache = {}
+
+def rug_ok(mint):
+    """(ok, reason). Blocks rugged tokens and 'danger' risks like live mint/freeze authority or unlocked LP."""
+    if not RUG_CHECK: return True, ""
+    hit = _rug_cache.get(mint)
+    if hit and time.time() - hit[0] < 3600: return hit[1], hit[2]
+    try:
+        r = S.get(f"https://api.rugcheck.xyz/v1/tokens/{mint}/report/summary", timeout=15)
+        if not r.ok:
+            print("RugCheck unavailable for", mint[:8], r.status_code); return True, "rugcheck unavailable"
+        j = r.json()
+    except Exception as e:
+        print("RugCheck error:", e); return True, "rugcheck unavailable"
+    bad = [x.get("name", "") for x in (j.get("risks") or [])
+           if x.get("level") == "danger" and any(w in x.get("name", "").lower() for w in RUG_BLOCK_WORDS)]
+    if j.get("rugged"): bad.insert(0, "rugged")
+    res = (not bad, ", ".join(bad))
+    _rug_cache[mint] = (time.time(), *res)
+    return res
+
+def uptrend_1h(df, df_fallback=None):
+    """Uptrend = EMA21 above EMA50 and EMA50 rising. Young coins without 60 x 1h candles use 15m."""
+    if (df is None or len(df) < 60) and df_fallback is not None: df = df_fallback
     if df is None or len(df) < 60: return False
     c = df["c"].astype(float)
     e21, e50 = c.ewm(span=21, adjust=False).mean(), c.ewm(span=50, adjust=False).mean()
@@ -358,6 +385,15 @@ def check_open_positions():
 
 def run_paper(cands, signals):
     import paper
+    held = paper._load()["open"]
+    safe = []
+    for sig in signals:                                # rug check only coins we might actually buy
+        mint = sig[0]["baseToken"]["address"]
+        if mint in held: continue
+        ok, why = rug_ok(mint)
+        if ok: safe.append(sig)
+        else: print(f"RUG CHECK blocked {sig[0]['baseToken']['symbol']}: {why}")
+    signals = safe
     prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in cands}
     active = set(prices)                               # passed all filters this scan
     held = paper._load()["open"]
@@ -442,7 +478,7 @@ def main():
         pb = pump_pullback(dfs["15m"], price) if PUMP_PULLBACK else None
         if pb:
             if zone is None: zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price)
-            signals.append((p, [f"pump +{pb['pump']:.0f}% → pullback {pb['retr']:.0f}%"], zone))
+            signals.append((p, [f"pump +{pb['pump']:.0f}% → pullback {pb['retr']:.0f}%"], zone))  # paper BUY candidate
             if time.time() - last_alert.get(tok + ":pump", 0) > COOLDOWN_MIN * 60:
                 alert(f"🚀 <b>PUMP PULLBACK SETUP</b>  pumped +{pb['pump']:.0f}%, pulled back {pb['retr']:.0f}%\n"
                         f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
@@ -459,7 +495,10 @@ def main():
         row["signal"] = ok
         table.append(row)
         if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
-            signals.append((p, os_tfs, zone))           # paper BUY candidates
+            up = uptrend_1h(dfs["1h"], dfs["15m"]) if SUPPORT_NEEDS_UPTREND else True
+            row["trend"] = "UP" if up else "down"
+            if up:
+                signals.append((p, os_tfs, zone))       # paper BUY candidates
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
             alert(build_msg(p, res, buy_ratio, os_tfs, zone))

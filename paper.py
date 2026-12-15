@@ -19,9 +19,9 @@ START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
 DAILY_LOSS_LIMIT_SOL = 2.0  # once today's closed loss reaches -2 SOL, no new coins until tomorrow
-TIME_LIMIT_H  = 24      # after 24h, sell as soon as the coin is back to break-even (or better)
+TIME_LIMIT_H  = 0       # time limit OFF (set e.g. 24 to sell at break-even after 24h)
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
-PRIORITY      = ["Pump pullback", "Support + oversold"]   # who gets a free slot first
+PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
