@@ -260,6 +260,13 @@ def support_text(z):
     return f"📍 <b>At support</b> ${z['low']:.8g}–${z['high']:.8g} ({kind})"
 
 # ---------- Telegram ----------
+# Setup alerts (oversold, pump pullback, drop...). Setups keep working for paper trading;
+# this only decides whether their alerts are sent. False = Telegram gets only BUY / ADD / SELL.
+SEND_SETUP_ALERTS = os.environ.get("SEND_SETUP_ALERTS", "1") == "1"
+
+def alert(text):
+    if SEND_SETUP_ALERTS: tg_send(text)
+
 def tg_send(text):
     try:
         r = S.post(f"https://api.telegram.org/bot{TG_TOKEN}/sendMessage",
@@ -375,7 +382,7 @@ def main():
         if DROP_ALERT and (m5 <= DROP_5M_PCT or h1 <= DROP_1H_PCT or since):
             key = tok + ":drop"
             if time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
-                tg_send(build_drop_msg(p, m5, h1, since))
+                alert(build_drop_msg(p, m5, h1, since))
                 last_alert[key] = time.time(); n_sent += 1
         tx = (p.get("txns") or {}).get("h1") or {}
         buy_ratio = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
@@ -403,7 +410,7 @@ def main():
                        + (support_text(zone) + "\n" if zone else "")
                        + ("📈 1h trend still up (EMA21 > EMA50)\n" if trend_up else "")
                        + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
-                tg_send(msg); last_alert[dkey] = time.time(); n_sent += 1
+                alert(msg); last_alert[dkey] = time.time(); n_sent += 1
         # ---- sudden drop (5m) ----
         sd = sudden_drop(dfs["5m"], price) if SUDDEN_DROP else None
         if sd is not None:
@@ -413,7 +420,7 @@ def main():
                 why = " + ".join(x for x, y in (("uptrend", up), ("support", zone)) if y)
                 signals.append((p, [f"sudden drop {sd:.0f}% in 15m ({why})"], zone))
                 if time.time() - last_alert.get(tok + ":sudden", 0) > COOLDOWN_MIN * 60:
-                    tg_send(f"⚡ <b>SUDDEN DROP BUY SETUP</b>  {sd:+.1f}% in ~15 min · {why}\n"
+                    alert(f"⚡ <b>SUDDEN DROP BUY SETUP</b>  {sd:+.1f}% in ~15 min · {why}\n"
                             f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
                             f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
                             + (support_text(zone) + "\n" if zone else "")
@@ -425,7 +432,7 @@ def main():
             if zone is None: zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price)
             signals.append((p, [f"pump +{pb['pump']:.0f}% → pullback {pb['retr']:.0f}%"], zone))
             if time.time() - last_alert.get(tok + ":pump", 0) > COOLDOWN_MIN * 60:
-                tg_send(f"🚀 <b>PUMP PULLBACK SETUP</b>  pumped +{pb['pump']:.0f}%, pulled back {pb['retr']:.0f}%\n"
+                alert(f"🚀 <b>PUMP PULLBACK SETUP</b>  pumped +{pb['pump']:.0f}%, pulled back {pb['retr']:.0f}%\n"
                         f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
                         f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
                         f"Pump ${pb['low']:.8g} → ${pb['high']:.8g} · buy zone 38–62% retrace\n"
@@ -443,7 +450,7 @@ def main():
             signals.append((p, os_tfs, zone))           # paper BUY candidates
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
-            tg_send(build_msg(p, res, buy_ratio, os_tfs, zone))
+            alert(build_msg(p, res, buy_ratio, os_tfs, zone))
             last_alert[key] = time.time(); n_sent += 1
     if table:
         print(pd.DataFrame(table).to_string(index=False))

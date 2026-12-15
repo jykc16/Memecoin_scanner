@@ -14,9 +14,10 @@ MAX_ADDS      = 5       # max average-down buys per coin (total = 0.5 + 5 x 0.5 
 TP_MIN_PCT    = 5       # take-profit zone starts at +5% over average price
 TP_MAX_PCT    = 10      # always sell at +10%
 TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
-MAX_OPEN      = 5       # max coins held at the same time
+MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
+RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
 STATE_FILE    = "paper_trades.json"
@@ -170,7 +171,7 @@ def update(signals, prices, send, link, active=None):
         still_active = active is None or tok in active        # no averaging down into a dead/rugged coin
         if drop <= -DCA_STEP_PCT and not still_active and not pos.get("warned_inactive"):
             pos["warned_inactive"] = True
-            send(f"⏸ <b>PAPER</b> {html.escape(pos['sym'])} no longer active (low volume/liquidity) · "
+            print(f"⏸ <b>PAPER</b> {html.escape(pos['sym'])} no longer active (low volume/liquidity) · "
                  f"no more adds, waiting for TP or stop loss")
         if drop <= -DCA_STEP_PCT and still_active and pos["adds"] < MAX_ADDS and st["cash"] >= ADD_SOL:
             _buy(pos, price, ADD_SOL); pos["adds"] += 1; pos["peak"] = -999
@@ -186,7 +187,7 @@ def update(signals, prices, send, link, active=None):
         zone = sig[2] if len(sig) > 2 else None
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
-        if st["cash"] < ENTRY_SOL: continue                  # fake wallet empty
+        if st["cash"] - ENTRY_SOL < RESERVE_SOL: continue    # keep the reserve for averaging down
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
