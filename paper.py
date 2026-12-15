@@ -3,7 +3,7 @@
 # DCA_STEP_PCT below the last buy; sell everything when price is TP_MIN_PCT..TP_MAX_PCT
 # above the AVERAGE price (trailing between them). Stop loss when a coin is down STOP_LOSS_SOL.
 # Starts with a START_BALANCE fake wallet; no buy or add without enough fake SOL.
-import json, time, html
+import json, time, html, threading
 from datetime import datetime, timezone, timedelta
 MYT = timezone(timedelta(hours=8))
 
@@ -143,7 +143,13 @@ def _buy(pos, price, sol):
     pos["avg"] = pos["sol_in"] / pos["tokens"]          # break-even price incl. fees
     pos["last_buy"] = price
 
+_lock = threading.RLock()   # the scan and the fast price check both update the same file
+
 def update(signals, prices, send, link, active=None):
+    with _lock:
+        return _update(signals, prices, send, link, active)
+
+def _update(signals, prices, send, link, active=None):
     """signals: list of (pair, oversold_tfs). prices: {token: (price, pair)} for every coin we can see."""
     st = _load(); now = time.time()
 

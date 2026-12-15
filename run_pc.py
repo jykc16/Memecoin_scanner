@@ -8,6 +8,7 @@ TG_TOKEN   = "PASTE_YOUR_BOT_TOKEN_HERE"
 TG_CHAT_ID = "PASTE_YOUR_CHAT_ID_HERE"
 SETUP_ALERTS   = False      # False = Telegram shows only paper BUY / ADD / SELL
 PAPER_TRADING  = True       # fake trades with real prices (settings in paper.py)
+POSITION_CHECK_SEC = 45     # check open paper coins for TP / add / stop loss every 45 seconds
 SCAN_EVERY_MIN = 5          # a new scan starts every 5 minutes (or right after the last one if it took longer)
 
 TG_TOKEN, TG_CHAT_ID = TG_TOKEN.strip(), str(TG_CHAT_ID).strip()
@@ -93,6 +94,15 @@ try:                        # show /pnl in the bot's menu button
                                      {"command": "history", "description": "Coins holding now + last trades"}]})
 except Exception: pass
 threading.Thread(target=command_listener, daemon=True).start()
+
+def position_monitor():     # runs in the background: TP / add / stop loss checked every POSITION_CHECK_SEC
+    while True:
+        time.sleep(POSITION_CHECK_SEC)
+        try: scanner.check_open_positions()
+        except Exception: traceback.print_exc()
+
+if PAPER_TRADING:
+    threading.Thread(target=position_monitor, daemon=True).start()
 scanner.tg_send("💻 Memecoin scanner started on PC ✅ · every %d min%s" % (SCAN_EVERY_MIN, " · 🧪 paper trading ON · type /pnl for P&L" if PAPER_TRADING else ""))
 while True:
     t0 = time.time()

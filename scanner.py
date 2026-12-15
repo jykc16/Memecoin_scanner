@@ -342,6 +342,20 @@ def save_state(alerts, prices):
 # ---------- Paper trading (PC only: set PAPER_TRADING=1) ----------
 PAPER_TRADING = os.environ.get("PAPER_TRADING") == "1"
 
+def paper_link(pair, tok):
+    return f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · <code>{tok}</code>"
+
+def check_open_positions():
+    """Fast check of coins the paper wallet holds: TP / add / stop loss, using DexScreener prices only."""
+    import paper
+    held = paper._load()["open"]
+    if not held: return 0
+    pairs = ds_pairs([o["pair"] for o in held.values()])
+    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in pairs}
+    active = {p["baseToken"]["address"] for p in pairs if passes(p)}
+    paper.update([], prices, tg_send, paper_link, active)
+    return len(held)
+
 def run_paper(cands, signals):
     import paper
     prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in cands}
@@ -351,9 +365,7 @@ def run_paper(cands, signals):
     for p in ds_pairs(missing):                       # coins we hold that left the trending list
         prices[p["baseToken"]["address"]] = (float(p.get("priceUsd") or 0), p["pairAddress"])
         if passes(p): active.add(p["baseToken"]["address"])
-    link = lambda pair, tok: (f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · "
-                              f"<code>{tok}</code>")
-    st = paper.update(signals, prices, tg_send, link, active)
+    st = paper.update(signals, prices, tg_send, paper_link, active)
     print("PAPER:", paper._summary(st))
 
 # ---------- One scan ----------
