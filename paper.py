@@ -18,7 +18,12 @@ MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
-DAILY_LOSS_LIMIT_SOL = 2.0  # once today's closed loss reaches -2 SOL, no new coins until tomorrow
+DAILY_LOSS_LIMIT_SOL = 1.0  # once today's closed loss reaches -1 SOL, no new coins until tomorrow
+# Scalp trades: fast in and out, no averaging down
+SCALP_SOL      = 1.0    # size of a scalp buy
+SCALP_TP_PCT   = 4      # sell at +4%
+SCALP_SL_PCT   = 3      # sell at -3%
+SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 0       # time limit OFF (set e.g. 24 to sell at break-even after 24h)
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
@@ -122,6 +127,7 @@ def _summary(st):
 
 def _setup_name(tfs):
     t = " ".join(tfs)
+    if "scalp" in t: return "Scalp"
     if "pump" in t: return "Pump pullback"
     if "sudden" in t: return "Sudden drop"
     if "1h dip" in t:
@@ -165,6 +171,22 @@ def _update(signals, prices, send, link, active=None):
         pos["now"] = price
         gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
         pos["peak"] = max(pos.get("peak", -999), gain)
+        if pos.get("setup") == "Scalp":                    # scalp: fixed fast exits, no adds
+            mins = (now - pos["opened"]) / 60
+            why = ("TP" if gain >= SCALP_TP_PCT else "SL" if gain <= -SCALP_SL_PCT
+                   else "TIME" if mins >= SCALP_MAX_MIN else None)
+            if why:
+                out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+                pnl = out - pos["sol_in"]
+                st["cash"] += out
+                st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
+                                     "adds": 0, "opened": pos["opened"], "closed": now, "reason": why, "setup": "Scalp"})
+                del st["open"][tok]
+                if why == "SL": st.setdefault("sl_block", {})[tok] = now
+                icon = {"TP": "✅", "SL": "🛑", "TIME": "⏱"}[why]
+                send(f"{icon} <b>SCALP {'SELL' if why != 'SL' else 'STOP LOSS'}</b> {html.escape(pos['sym'])}  "
+                     f"{gain:+.1f}% · {mins:.0f} min\nP&L {pnl:+.3f} SOL\n{link(pair, tok)}\n{_summary(st)}")
+            continue
         # sell at +TP_MAX, or after reaching +TP_MIN when price pulls back TP_TRAIL from its peak (still in profit)
         sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
         out = pos["tokens"] * price * (1 - FEE_PCT / 100)
@@ -227,17 +249,21 @@ def _update(signals, prices, send, link, active=None):
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
         if tok in blocks: continue                            # stopped out recently
-        if st["cash"] - ENTRY_SOL < RESERVE_SOL: continue    # keep the reserve for averaging down
+        size = SCALP_SOL if _setup_name(tfs) == "Scalp" else ENTRY_SOL
+        if st["cash"] - size < RESERVE_SOL: continue         # keep the reserve for averaging down
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
                "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999,
                "setup": _setup_name(tfs)}
-        _buy(pos, price, ENTRY_SOL)
-        st["cash"] -= ENTRY_SOL
+        _buy(pos, price, size)
+        st["cash"] -= size
         st["open"][tok] = pos
-        send(f"🧪 <b>PAPER BUY</b> {html.escape(pos['sym'])}  {ENTRY_SOL} SOL @ ${price:.8g}\n"
-             f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Reason: {' + '.join(tfs)} · TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL\n"
+        rules = (f"TP +{SCALP_TP_PCT}% · SL −{SCALP_SL_PCT}% · max {SCALP_MAX_MIN} min · no adds" if size == SCALP_SOL and pos["setup"] == "Scalp"
+                 else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL")
+        title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
+        send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}\n"
+             f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Reason: {' + '.join(tfs)} · {rules}\n"
              f"{link(p['pairAddress'], tok)}\n{_summary(st)}")
 
     _save(st)

@@ -185,6 +185,28 @@ SUDDEN_DROP     = False   # turned off
 SUDDEN_PCT      = 10    # fell 10%+ from the high of...
 SUDDEN_CANDLES  = 3     # ...the last 3 closed 5m candles (about 15 minutes)
 
+# Scalp: fast momentum breakout on 5m, quick in and out (exit rules in paper.py)
+SCALP           = True
+SCALP_VOL_X     = 2.0   # last closed 5m candle volume >= 2x the average of the 20 before it
+SCALP_BREAK_N   = 12    # and it closed above the highest high of the previous 12 x 5m candles (1 hour)
+SCALP_MAX_1H    = 30    # skip if already up more than 30% in 1h (too late, chasing the top)
+SCALP_MIN_BUYS  = 1.2   # 5m buys must be at least 1.2x sells
+
+def scalp_signal(df5, df15, p):
+    if df5 is None or len(df5) < 25 or df15 is None or len(df15) < 25: return None
+    c, h, v = (df5[x].astype(float) for x in ("c", "h", "v"))
+    vavg = v.iloc[-21:-1].mean()
+    vol_x = v.iloc[-1] / vavg if vavg else 0
+    breakout = c.iloc[-1] > h.iloc[-SCALP_BREAK_N - 1:-1].max()
+    c15 = df15["c"].astype(float)
+    trend = c15.ewm(span=9, adjust=False).mean().iloc[-1] > c15.ewm(span=21, adjust=False).mean().iloc[-1]
+    m5 = (p.get("txns") or {}).get("m5") or {}
+    buys_ok = m5.get("buys", 0) >= SCALP_MIN_BUYS * max(1, m5.get("sells", 0))
+    h1 = float((p.get("priceChange") or {}).get("h1") or 0)
+    if vol_x >= SCALP_VOL_X and breakout and trend and buys_ok and h1 <= SCALP_MAX_1H:
+        return {"vol_x": vol_x}
+    return None
+
 # Pump then pull back: price pumped, now retraced into the 38%-62% "golden" zone of the pump
 PUMP_PULLBACK   = True
 PUMP_MIN_PCT    = 30    # pump of at least +30% (low -> high)...
@@ -474,6 +496,11 @@ def main():
                             + (support_text(zone) + "\n" if zone else "")
                             + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                     last_alert[tok + ":sudden"] = time.time(); n_sent += 1
+        # ---- scalp: 5m volume breakout ----
+        sc = scalp_signal(dfs["5m"], dfs["15m"], p) if SCALP else None
+        if sc:
+            signals.append((p, [f"scalp breakout vol x{sc['vol_x']:.1f}"], None))  # paper BUY candidate
+            row["scalp"] = f"x{sc['vol_x']:.1f}"
         # ---- pump then pull back (15m) ----
         pb = pump_pullback(dfs["15m"], price) if PUMP_PULLBACK else None
         if pb:
