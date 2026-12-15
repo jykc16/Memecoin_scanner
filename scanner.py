@@ -186,7 +186,7 @@ SUDDEN_PCT      = 10    # fell 10%+ from the high of...
 SUDDEN_CANDLES  = 3     # ...the last 3 closed 5m candles (about 15 minutes)
 
 # Scalp: fast momentum breakout on 5m, quick in and out (exit rules in paper.py)
-SCALP           = True
+SCALP           = False   # scalping turned off
 SCALP_VOL_X     = 2.0   # last closed 5m candle volume >= 2x the average of the 20 before it
 SCALP_BREAK_N   = 12    # and it closed above the highest high of the previous 12 x 5m candles (1 hour)
 SCALP_MAX_1H    = 30    # skip if already up more than 30% in 1h (too late, chasing the top)
