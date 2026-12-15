@@ -234,7 +234,8 @@ def pump_pullback(df15, price):
         return {"pump": pump, "retr": retr * 100, "low": low, "high": high}
     return None
 
-SUPPORT_NEEDS_UPTREND = True   # Support + oversold buys only when the trend is up
+SUPPORT_NEEDS_UPTREND = False  # uptrend filter OFF (original Support + oversold)
+SUPPORT_NEEDS_BACKUP  = True   # don't buy at the LAST support: there must be another support zone below it
 
 # Rug check (RugCheck public API) before every paper buy
 RUG_CHECK       = True
@@ -293,20 +294,26 @@ def find_support(dfs, price):
         if lv[0] <= cur[0][0] * (1 + ZONE_PCT / 100): cur.append(lv)
         else: zones.append(cur); cur = [lv]
     zones.append(cur)
-    best = None
+    valid = []
     for z in zones:
-        lo, hi = z[0][0], z[-1][0]
         touches = sum(w for _, w, _ in z)
-        if touches < MIN_TOUCHES: continue
-        if lo * (1 - BELOW_PCT / 100) <= price <= hi * (1 + NEAR_PCT / 100):
+        if touches >= MIN_TOUCHES:
             kind = "flip" if any(k == "flip" for *_, k in z) else "bounce"
-            cand = {"low": lo, "high": hi, "touches": touches, "kind": kind}
-            if best is None or touches > best["touches"]: best = cand
+            valid.append({"low": z[0][0], "high": z[-1][0], "touches": touches, "kind": kind})
+    best = None
+    for z in valid:
+        if z["low"] * (1 - BELOW_PCT / 100) <= price <= z["high"] * (1 + NEAR_PCT / 100):
+            if best is None or z["touches"] > best["touches"]: best = dict(z)
+    if best:                                           # next support zone underneath (None = last support)
+        below = [z for z in valid if z["high"] < best["low"] * (1 - BELOW_PCT / 100)]
+        best["below"] = max(below, key=lambda z: z["high"]) if below else None
     return best
 
 def support_text(z):
     kind = "old high → support" if z["kind"] == "flip" else f"{z['touches']} bounces"
-    return f"📍 <b>At support</b> ${z['low']:.8g}–${z['high']:.8g} ({kind})"
+    b = z.get("below")
+    nxt = f"\n   next support below ${b['low']:.8g}–${b['high']:.8g}" if b else "\n   ⚠️ last support (nothing below)"
+    return f"📍 <b>At support</b> ${z['low']:.8g}–${z['high']:.8g} ({kind})" + nxt
 
 # ---------- Telegram ----------
 # Setup alerts (oversold, pump pullback, drop...). Setups keep working for paper trading;
@@ -523,8 +530,10 @@ def main():
         table.append(row)
         if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
             up = uptrend_1h(dfs["1h"], dfs["15m"]) if SUPPORT_NEEDS_UPTREND else True
+            backup = (zone or {}).get("below") is not None if SUPPORT_NEEDS_BACKUP else True
             row["trend"] = "UP" if up else "down"
-            if up:
+            row["backup"] = "yes" if backup else "LAST"
+            if up and backup:
                 signals.append((p, os_tfs, zone))       # paper BUY candidates
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
