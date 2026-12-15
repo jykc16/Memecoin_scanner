@@ -18,6 +18,10 @@ MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
+DAILY_LOSS_LIMIT_SOL = 2.0  # once today's closed loss reaches -2 SOL, no new coins until tomorrow
+TIME_LIMIT_H  = 24      # after 24h, sell as soon as the coin is back to break-even (or better)
+SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
+PRIORITY      = ["Pump pullback", "Support + oversold"]   # who gets a free slot first
 RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
@@ -165,15 +169,19 @@ def _update(signals, prices, send, link, active=None):
         sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
         out = pos["tokens"] * price * (1 - FEE_PCT / 100)
         stop = out - pos["sol_in"] <= -STOP_LOSS_SOL
-        if sell or stop:
+        timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
+                   and out - pos["sol_in"] >= 0)
+        if sell or stop or timeout:
             pnl = out - pos["sol_in"]
             st["cash"] += out
             st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl,
                                  "gain_pct": gain, "adds": pos["adds"], "opened": pos["opened"], "closed": now,
-                                 "reason": "TP" if sell else "SL", "setup": pos.get("setup", "?")})
+                                 "reason": "TP" if sell else "SL" if stop else "TIME", "setup": pos.get("setup", "?")})
             del st["open"][tok]
+            if stop: st.setdefault("sl_block", {})[tok] = now
             hrs = (now - pos["opened"]) / 3600
-            title = "✅ <b>PAPER SELL (TP)</b>" if sell else "🛑 <b>PAPER STOP LOSS</b>"
+            title = ("✅ <b>PAPER SELL (TP)</b>" if sell else "🛑 <b>PAPER STOP LOSS</b>" if stop
+                     else f"⏱ <b>PAPER SELL (break-even after {TIME_LIMIT_H}h)</b>")
             send(f"{title} {html.escape(pos['sym'])}  {gain:+.1f}%\n"
                  f"In {pos['sol_in']:.1f} SOL ({pos['adds']} adds) · P&L {pnl:+.3f} SOL · held {hrs:.1f}h\n"
                  f"{link(pair, tok)}\n{_summary(st)}")
@@ -203,11 +211,22 @@ def _update(signals, prices, send, link, active=None):
                  f"No new coins until tomorrow 12am. Open coins are still managed (TP / add / stop loss).\n"
                  f"{_summary(st)}")
         signals = []
+    if DAILY_LOSS_LIMIT_SOL and today_pnl <= -DAILY_LOSS_LIMIT_SOL:
+        if st.get("loss_day") != day:
+            st["loss_day"] = day
+            send(f"⛔ <b>DAILY LOSS LIMIT HIT</b>  {today_pnl:+.3f} SOL today (limit -{DAILY_LOSS_LIMIT_SOL:g})\n"
+                 f"No new coins until tomorrow 12am. Open coins are still managed.\n{_summary(st)}")
+        signals = []
+    blocks = {t: ts for t, ts in st.get("sl_block", {}).items() if now - ts < SL_COOLDOWN_H * 3600}
+    st["sl_block"] = blocks
+    rank = lambda sig: PRIORITY.index(_setup_name(sig[1])) if _setup_name(sig[1]) in PRIORITY else 99
+    signals = sorted(signals, key=rank)
     for sig in signals:
         p, tfs = sig[0], sig[1]
         zone = sig[2] if len(sig) > 2 else None
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
+        if tok in blocks: continue                            # stopped out recently
         if st["cash"] - ENTRY_SOL < RESERVE_SOL: continue    # keep the reserve for averaging down
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
