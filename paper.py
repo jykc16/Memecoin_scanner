@@ -17,6 +17,7 @@ TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
 MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL
+DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
 RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
@@ -77,7 +78,11 @@ def report(st=None):
         return (f"<b>{name}</b>: {len(rows)} trades · {w} win ({w/len(rows)*100:.0f}%) · "
                 f"P&L {sum(c['pnl_sol'] for c in rows):+.3f} SOL")
     today0 = datetime.now(MYT).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    t_pnl = sum(c["pnl_sol"] for c in closed if c["closed"] >= datetime.now(MYT).replace(
+        hour=0, minute=0, second=0, microsecond=0).timestamp())
     lines = ["📊 <b>PAPER TRADING P&L</b>",
+             f"🎯 Today {t_pnl:+.3f} / {DAILY_TARGET_SOL:g} SOL target"
+             + (" ✅ reached, no new coins today" if t_pnl >= DAILY_TARGET_SOL else ""),
              f"Wallet <b>{_equity(st):.2f} SOL</b> (start {START_BALANCE:g}, {(_equity(st)/START_BALANCE-1)*100:+.1f}%) · free {st['cash']:.2f} SOL",
              block("Today", [c for c in closed if c["closed"] >= today0]),
              block("7 days", [c for c in closed if c["closed"] >= now - 7 * 86400]),
@@ -181,7 +186,17 @@ def update(signals, prices, send, link, active=None):
                  f"New avg (break-even) ${pos['avg']:.8g} · now ${price:.8g}\n"
                  f"{link(pair, tok)}")
 
-    # 2) new entries
+    # 2) new entries (stop for the day once the daily target is reached)
+    today0 = datetime.now(MYT).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    today_pnl = sum(c["pnl_sol"] for c in st["closed"] if c["closed"] >= today0)
+    day = datetime.now(MYT).strftime("%Y-%m-%d")
+    if DAILY_TARGET_SOL and today_pnl >= DAILY_TARGET_SOL:
+        if st.get("target_day") != day:
+            st["target_day"] = day
+            send(f"🎯 <b>DAILY TARGET HIT</b>  +{today_pnl:.3f} SOL today (target {DAILY_TARGET_SOL:g})\n"
+                 f"No new coins until tomorrow 12am. Open coins are still managed (TP / add / stop loss).\n"
+                 f"{_summary(st)}")
+        signals = []
     for sig in signals:
         p, tfs = sig[0], sig[1]
         zone = sig[2] if len(sig) > 2 else None
