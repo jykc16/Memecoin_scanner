@@ -67,8 +67,19 @@ def check_commands(wait=0):
                 scanner.tg_send(paper.history())
             except Exception as e:
                 scanner.tg_send(f"Error making history: {e}")
+        elif txt.startswith("/closeall"):
+            try: scanner.manual_close(None)
+            except Exception as e: scanner.tg_send(f"Error closing: {e}")
+        elif txt.startswith("/close"):
+            parts = (m.get("text") or "").split()
+            if len(parts) < 2:
+                scanner.tg_send("Use /close SYMBOL (example: /close PUNCH) or /closeall")
+            else:
+                try: scanner.manual_close(parts[1])
+                except Exception as e: scanner.tg_send(f"Error closing: {e}")
         elif txt.startswith("/help") or txt == "/start":
-            scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades")
+            scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
+                            "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now")
 
 def daily_summary():
     if not PAPER_TRADING or DAILY_SUMMARY_HOUR is None: return
@@ -91,7 +102,9 @@ check_commands()            # skip old messages sent while the scanner was off
 try:                        # show /pnl in the bot's menu button
     requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
-                                     {"command": "history", "description": "Coins holding now + last trades"}]})
+                                     {"command": "history", "description": "Coins holding now + last trades"},
+                                     {"command": "closeall", "description": "Sell every open paper coin now"},
+                                     {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})
 except Exception: pass
 threading.Thread(target=command_listener, daemon=True).start()
 

@@ -412,6 +412,14 @@ def check_open_positions():
     paper.update([], prices, tg_send, paper_link, active)
     return len(held)
 
+def manual_close(which=None):
+    """Telegram /closeall or /close SYMBOL: sell at the latest DexScreener price."""
+    import paper
+    held = paper._load()["open"]
+    pairs = ds_pairs([o["pair"] for o in held.values()])
+    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in pairs}
+    paper.close_positions(prices, tg_send, paper_link, which)
+
 def run_paper(cands, signals):
     import paper
     held = paper._load()["open"]

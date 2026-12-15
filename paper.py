@@ -58,6 +58,27 @@ def _save(st):
 def _t(ts):
     return datetime.fromtimestamp(ts, MYT).strftime("%Y-%m-%d %H:%M")
 
+def close_positions(prices, send, link, which=None):
+    """Manually sell open paper coins at the current price. which=None closes all, else a symbol."""
+    with _lock:
+        st = _load(); now = time.time(); done = []
+        for tok, pos in list(st["open"].items()):
+            if which and pos["sym"].lower() != which.lower(): continue
+            price = (prices.get(tok) or (pos.get("now") or pos["last_buy"], pos["pair"]))[0] or pos.get("now") or pos["last_buy"]
+            out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+            pnl = out - pos["sol_in"]
+            gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
+            st["cash"] += out
+            st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
+                                 "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "MANUAL",
+                                 "setup": pos.get("setup", "?")})
+            del st["open"][tok]
+            done.append(f"• {html.escape(pos['sym'])} {gain:+.1f}% · {pnl:+.3f} SOL")
+        _save(st)
+    if not done:
+        send("No open coin" + (f" named {html.escape(which)}" if which else "s") + " to close."); return
+    send("✋ <b>MANUAL CLOSE</b>\n" + "\n".join(done) + f"\n{_summary(st)}")
+
 def history(n=15):
     """Every open coin with its buys, plus the last n closed trades."""
     st = _load(); now = time.time()
