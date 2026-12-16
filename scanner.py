@@ -218,7 +218,30 @@ TREND_PULLBACK  = True
 TP_LOOKBACK     = 96    # look at the last 96 x 15m candles (24 hours)
 TP_MIN_RUN      = 50    # the coin ran up at least +50% (low -> high) in that time
 TP_PULL_MIN     = 12    # and is now at least 12% below that high...
-TP_PULL_MAX     = 55    # ...but not more than 55% below it (deeper = trend broken)
+TP_PULL_MAX     = 50    # ...but not more than 50% below it (deeper = trend broken)
+
+# Avoid "bleeding" charts (like Punch / LOOKSMAX): big spike, then a long slide with lower highs.
+# Blocks ALL buy setups on that coin.
+BLEED_FILTER    = True
+BLEED_MAX_DD    = 50    # price more than 50% below the highest high of the last 3 days
+BLEED_LOOKBACK_H = 72
+
+def bleeding(df15, df1h, price):
+    """Return a reason string if the coin is a dumped/bleeding chart, else None."""
+    if price <= 0: return None
+    base = df1h if df1h is not None and len(df1h) >= 24 else df15
+    if base is None or len(base) < 20: return None
+    d = base.iloc[-BLEED_LOOKBACK_H:] if base is df1h else base.iloc[-96:]
+    peak = d["h"].astype(float).max()
+    dd = (1 - price / peak) * 100
+    if dd >= BLEED_MAX_DD:
+        return f"-{dd:.0f}% from peak"
+    if df1h is not None and len(df1h) >= 60:                      # 1h downtrend: lower highs, below EMA50
+        c = df1h["c"].astype(float)
+        e21, e50 = c.ewm(span=21, adjust=False).mean(), c.ewm(span=50, adjust=False).mean()
+        if e21.iloc[-1] < e50.iloc[-1] and e50.iloc[-1] < e50.iloc[-10] and price < e50.iloc[-1]:
+            return "1h downtrend"
+    return None
 
 def trend_pullback(df15, df1h, price):
     if df15 is None or len(df15) < 40 or price <= 0: return None
@@ -562,6 +585,12 @@ def main():
                         + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                 last_alert[tok + ":pump"] = time.time(); n_sent += 1
         row["setup"] = " ".join(x for x, y in (("SUDDEN", sd is not None), ("PUMP-PB", pb)) if y) or "-"
+        bl = bleeding(dfs["15m"], dfs["1h"], price) if BLEED_FILTER else None
+        if bl:                                             # bleeding chart: drop every buy signal for this coin
+            before = len(signals)
+            signals = [x for x in signals if x[0] is not p]
+            row["bleed"] = bl
+            if len(signals) < before: print(f"BLEED FILTER skipped {p['baseToken']['symbol']}: {bl}")
         row["dip"] = (f"{h1:.0f}% " + ("UP" if trend_up else "") + ("SUP" if zone else "")) if dip else "-"
         row["support"] = f"{zone['low']:.3g}-{zone['high']:.3g}" if zone else "-"
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
