@@ -17,9 +17,10 @@ TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+1
 TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
 MAX_OPEN      = 5       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
-STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL (backtest: better than 0.5)
+STOP_LOSS_SOL = 0       # 0 = OFF (no SOL-based stop loss)
+MC_CUT_USD    = 100_000 # cut loss only if the coin's market cap falls below $100K
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
-DAILY_LOSS_LIMIT_SOL = 1.0  # once today's closed loss reaches -1 SOL, no new coins until tomorrow
+DAILY_LOSS_LIMIT_SOL = 0    # 0 = OFF (no daily loss limit)
 # Scalp trades: fast in and out, no averaging down
 SCALP_SOL      = 1.0    # size of a scalp buy
 SCALP_TP_PCT   = 4      # sell at +4%
@@ -276,6 +277,7 @@ def _update(signals, prices, send, link, active=None):
         price, pair = prices[tok][0], prices[tok][1]
         if len(prices[tok]) > 2 and prices[tok][2]: pos["liq"] = prices[tok][2]
         if len(prices[tok]) > 3 and prices[tok][3]: pos["sol_usd"] = prices[tok][3]
+        if len(prices[tok]) > 4 and prices[tok][4]: pos["mc"] = prices[tok][4]
         if price <= 0: continue
         pos["now"] = price
         gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
@@ -326,7 +328,8 @@ def _update(signals, prices, send, link, active=None):
         else:
             sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
         out = _sell_out(pos, price)
-        stop = out - pos["sol_in"] <= -STOP_LOSS_SOL
+        mc_cut = bool(MC_CUT_USD and pos.get("mc") and pos["mc"] < MC_CUT_USD)
+        stop = (bool(STOP_LOSS_SOL) and out - pos["sol_in"] <= -STOP_LOSS_SOL) or mc_cut
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
                    and out - pos["sol_in"] >= 0)
         if sell or stop or timeout:
@@ -339,7 +342,9 @@ def _update(signals, prices, send, link, active=None):
             del st["open"][tok]
             if stop: st.setdefault("sl_block", {})[tok] = now
             hrs = (now - pos["opened"]) / 3600
-            title = ("✅ <b>PAPER SELL (TP)</b>" if sell else "🛑 <b>PAPER STOP LOSS</b>" if stop
+            title = ("✅ <b>PAPER SELL (TP)</b>" if sell
+                     else f"🛑 <b>PAPER CUT LOSS (MC ${pos['mc']/1000:.0f}K < ${MC_CUT_USD/1000:.0f}K)</b>" if stop and mc_cut
+                     else "🛑 <b>PAPER STOP LOSS</b>" if stop
                      else f"⏱ <b>PAPER SELL (break-even after {TIME_LIMIT_H}h)</b>")
             send(f"{title} {html.escape(pos['sym'])}  {gain:+.1f}%\n"
                  f"In {pos['sol_in']:.1f} SOL ({pos['adds']} adds) · P&L {pnl:+.3f} SOL · held {hrs:.1f}h\n"
@@ -407,7 +412,8 @@ def _update(signals, prices, send, link, active=None):
         st["open"][tok] = pos
         rules = (f"TP +{SCALP_TP_PCT}% · SL −{SCALP_SL_PCT}% · max {SCALP_MAX_MIN} min · no adds" if size == SCALP_SOL and pos["setup"] == "Scalp"
                  else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
-                      + f" · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL")
+                      + f" · add every −{DCA_STEP_PCT}% · "
+                      + (f"SL −{STOP_LOSS_SOL:g} SOL" if STOP_LOSS_SOL else f"cut if MC < ${MC_CUT_USD/1000:.0f}K"))
         title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
         send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}"
              + (f" (impact+slip {pos.get('impact_pct', 0):.1f}%)" if REALISTIC else "") + "\n"

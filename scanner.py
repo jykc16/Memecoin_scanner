@@ -471,9 +471,10 @@ def save_state(alerts, prices):
 PAPER_TRADING = os.environ.get("PAPER_TRADING") == "1"
 
 def _px(p):
-    """(price, pair, liquidity USD, SOL price USD) for paper trading."""
+    """(price, pair, liquidity USD, SOL price USD, market cap USD) for paper trading."""
     import paper
-    return (float(p.get("priceUsd") or 0), p["pairAddress"], (p.get("liquidity") or {}).get("usd"), paper._sol_usd(p))
+    return (float(p.get("priceUsd") or 0), p["pairAddress"], (p.get("liquidity") or {}).get("usd"), paper._sol_usd(p),
+            p.get("marketCap") or p.get("fdv"))
 
 def paper_link(pair, tok):
     return f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · <code>{tok}</code>"
@@ -518,8 +519,11 @@ def setups_text():
              f"Entry {P.ENTRY_SOL:g} SOL · add {P.ADD_SOL:g} SOL every -{P.DCA_STEP_PCT}% (max {P.MAX_ADDS})",
              ("TP +%g%%" % P.TP_MIN_PCT if P.TP_FIXED else f"TP +{P.TP_MIN_PCT}-{P.TP_MAX_PCT}%")
              + (f" · 🚀 pump mode at +{P.RUNNER_START}% jump: " + (f"max +{P.RUNNER_MAX}%" if P.RUNNER_MAX else "no limit") if P.RUNNER else ""),
-             f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · no re-buy {P.SL_COOLDOWN_H}h after stop loss",
-             f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit",
+             ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
+              + (f"cut loss if MC < ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
+              + f"no re-buy {P.SL_COOLDOWN_H}h after a cut"),
+             f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target"
+             + (f" / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit" if P.DAILY_LOSS_LIMIT_SOL else " · no daily loss limit"),
              f"{on(P.REALISTIC)} Realistic fills: price impact from liquidity + {P.SLIPPAGE_PCT}% slippage + {P.FEE_PCT}% fee each way"]
     return "\n".join(lines)
 
