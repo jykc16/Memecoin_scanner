@@ -16,7 +16,7 @@ TP_MAX_PCT    = 10      # always sell at +10%
 TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
 MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
-STOP_LOSS_SOL = 0.5     # sell a coin if its loss reaches 0.5 SOL
+STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL (backtest: better than 0.5)
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
 DAILY_LOSS_LIMIT_SOL = 1.0  # once today's closed loss reaches -1 SOL, no new coins until tomorrow
 # Scalp trades: fast in and out, no averaging down
