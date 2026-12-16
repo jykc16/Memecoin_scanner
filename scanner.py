@@ -527,10 +527,63 @@ def setups_text():
              f"{on(P.REALISTIC)} Realistic fills: price impact from liquidity + {P.SLIPPAGE_PCT}% slippage + {P.FEE_PCT}% fee each way"]
     return "\n".join(lines)
 
+_bt_running = {"on": False}
+
+def _run_backtest_job():
+    """Runs backtest.py's wallet test on the PC and sends a compact result to Telegram."""
+    import importlib, io, contextlib, traceback
+    try:
+        import backtest as bt
+        importlib.reload(bt)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            data = bt.load_data()
+            sigs = [bt.signals(d5, d15, d1h) for _, d5, d15, d1h in data]
+        if not data:
+            tg_send("🧪 Backtest: no coin data could be downloaded."); return
+        rows = []
+        for real in bt.COST_TESTS:
+            for pname, prof in bt.PROFILES:
+                r = bt.wallet_test(data, sigs, (bt.DAILY_LOSS_TESTS or [0])[0], None,
+                                   (bt.RUNNER_TESTS or [True])[-1], (bt.BLEED_TESTS or [True])[-1], real, prof)
+                rows.append((real, pname, r))
+        days = sum((d5["t"].iloc[-1] - d5["t"].iloc[0]) / 86400 for _, d5, _, _ in data) / len(data)
+        lines = [f"🧪 <b>BACKTEST</b> · {len(data)} coins · ~{days:.1f} days · setups: {', '.join(bt.WALLET_SETUPS)}"]
+        for real in bt.COST_TESTS:
+            lines += ["", "<b>" + ("REALISTIC fills" if real else "Paper fills") + "</b>"]
+            for rr, pname, r in rows:
+                if rr != real: continue
+                lines.append(f"<b>{html.escape(pname)}</b>\n   P&L {r['pnl']:+.2f} · win {r['wins']/max(1,r['trades'])*100:.0f}% "
+                             f"({r['trades']}) · cuts {r['sl']} · max drop {-r['dd']:+.2f} · days {r['green']}/{r['red']}")
+        use = [x for x in rows if x[0] == (True in bt.COST_TESTS) and x[2]["pnl"] > 0]
+        if use:
+            score = lambda r: r["pnl"] / max(0.5, r["dd"]) + r["wins"] / max(1, r["trades"])
+            best = max(use, key=lambda x: score(x[2]))
+            lines += ["", f"⭐ <b>Steadiest profitable:</b> {html.escape(best[1])}"]
+        else:
+            lines += ["", "⚠️ No risk profile was profitable with realistic fills."]
+        tg_send("\n".join(lines)[:4000])
+    except Exception as e:
+        traceback.print_exc(); tg_send(f"🧪 Backtest error: {e}")
+    finally:
+        _bt_running["on"] = False
+
 def handle_command(txt):
     """Telegram commands handled here, so new ones only need scanner.py."""
     if txt.startswith("/setups") or txt.startswith("/setup"):
         return setups_text()
+    if txt.startswith("/backtest"):
+        if _bt_running["on"]: return "🧪 A backtest is already running, please wait."
+        import os, threading
+        if not os.path.exists("backtest.py"): return "backtest.py is not in the scanner folder."
+        fresh = "fresh" in txt
+        if fresh and os.path.exists("bt_cache.pkl"): os.remove("bt_cache.pkl")
+        _bt_running["on"] = True
+        threading.Thread(target=_run_backtest_job, daemon=True).start()
+        cached = os.path.exists("bt_cache.pkl")
+        return ("🧪 Backtest started" + (" with saved data (about 1-2 min)." if cached else
+                " - downloading fresh data (about 30-40 min; new trades may be slower meanwhile).")
+                + "\nResults will be sent here.")
     return None
 
 def run_paper(cands, signals):

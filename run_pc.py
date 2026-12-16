@@ -123,6 +123,7 @@ try:                        # show /pnl in the bot's menu button
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
                                      {"command": "history", "description": "Coins holding now + last trades"},
                                      {"command": "setups", "description": "Buy setups and rules in use now"},
+                                     {"command": "backtest", "description": "Run the backtest (/backtest fresh = new data)"},
                                      {"command": "learned", "description": "Chart patterns learned from stop losses"},
                                      {"command": "closeall", "description": "Sell every open paper coin now"},
                                      {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})
