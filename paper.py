@@ -11,9 +11,10 @@ ENTRY_SOL     = 1.0     # first buy (4 coins x 1 SOL = 4 SOL, 6 SOL reserved for
 ADD_SOL       = 1.0     # each average-down buy
 DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
 MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
-TP_MIN_PCT    = 5       # take-profit zone starts at +5% over average price
-TP_MAX_PCT    = 10      # always sell at +10%
-TP_TRAIL_PCT  = 2       # inside the zone, sell if price falls 2% from its peak
+TP_FIXED      = True    # True = sell as soon as the coin is +TP_MIN_PCT (sudden pumps of +10% go to pump mode)
+TP_MIN_PCT    = 5       # fixed take-profit: +5% over average price
+TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+10%)
+TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
 MAX_OPEN      = 4       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL (backtest: better than 0.5)
@@ -240,7 +241,10 @@ def _update(signals, prices, send, link, active=None):
                      f"{gain:+.1f}% · {mins:.0f} min\nP&L {pnl:+.3f} SOL\n{link(pair, tok)}\n{_summary(st)}")
             continue
         # sell at +TP_MAX, or after reaching +TP_MIN when price pulls back TP_TRAIL from its peak (still in profit)
-        sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
+        if TP_FIXED:
+            sell = gain >= TP_MIN_PCT
+        else:
+            sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
         out = pos["tokens"] * price * (1 - FEE_PCT / 100)
         stop = out - pos["sol_in"] <= -STOP_LOSS_SOL
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
@@ -312,7 +316,8 @@ def _update(signals, prices, send, link, active=None):
         st["cash"] -= size
         st["open"][tok] = pos
         rules = (f"TP +{SCALP_TP_PCT}% · SL −{SCALP_SL_PCT}% · max {SCALP_MAX_MIN} min · no adds" if size == SCALP_SOL and pos["setup"] == "Scalp"
-                 else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}% · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL")
+                 else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
+                      + f" · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL")
         title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
         send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}\n"
              f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Reason: {' + '.join(tfs)} · {rules}\n"
