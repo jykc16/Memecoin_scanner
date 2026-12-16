@@ -27,6 +27,14 @@ SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 0       # time limit OFF (set e.g. 24 to sell at break-even after 24h)
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
+# Sudden pump: if a held coin jumps fast, don't sell at +10%, let it run to +30%..+200%
+RUNNER         = True
+RUNNER_JUMP    = 8      # "sudden" = price up 8%+ within the last ~5 minutes...
+RUNNER_START   = 10     # ...while already at +10% or more
+RUNNER_MAX     = 200    # always sell at +200%
+RUNNER_TARGET  = 30     # aim for at least +30%; below that, protect profit at +8%
+RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
+RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
 RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
@@ -192,6 +200,28 @@ def _update(signals, prices, send, link, active=None):
         pos["now"] = price
         gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
         pos["peak"] = max(pos.get("peak", -999), gain)
+        hist = [x for x in pos.get("hist", []) if now - x[0] <= 330] + [[now, price]]
+        pos["hist"] = hist                                  # prices of the last ~5 minutes
+        if (RUNNER and not pos.get("runner") and gain >= RUNNER_START
+                and price / min(x[1] for x in hist) - 1 >= RUNNER_JUMP / 100):
+            pos["runner"] = True; pos["rpeak"] = gain
+            send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · letting it run "
+                 f"(target +{RUNNER_TARGET}–{RUNNER_MAX}%)\n{link(pair, tok)}")
+        if pos.get("runner"):
+            pos["rpeak"] = max(pos.get("rpeak", gain), gain)
+            rp = pos["rpeak"]
+            floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
+            if gain >= RUNNER_MAX or gain <= floor:
+                out = pos["tokens"] * price * (1 - FEE_PCT / 100); pnl = out - pos["sol_in"]
+                st["cash"] += out
+                st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
+                                     "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "PUMP",
+                                     "setup": pos.get("setup", "?")})
+                del st["open"][tok]
+                send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {gain:+.1f}% (peak +{rp:.0f}%)\n"
+                     f"In {pos['sol_in']:.1f} SOL · P&L {pnl:+.3f} SOL · held {(now - pos['opened'])/3600:.1f}h\n"
+                     f"{link(pair, tok)}\n{_summary(st)}")
+            continue
         if pos.get("setup") == "Scalp":                    # scalp: fixed fast exits, no adds
             mins = (now - pos["opened"]) / 60
             why = ("TP" if gain >= SCALP_TP_PCT else "SL" if gain <= -SCALP_SL_PCT
