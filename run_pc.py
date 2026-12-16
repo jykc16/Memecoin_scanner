@@ -67,6 +67,11 @@ def check_commands(wait=0):
                 scanner.tg_send(paper.history())
             except Exception as e:
                 scanner.tg_send(f"Error making history: {e}")
+        elif txt.startswith("/learned"):
+            try:
+                import paper
+                scanner.tg_send(paper.learned())
+            except Exception as e: scanner.tg_send(f"Error: {e}")
         elif txt.startswith("/closeall"):
             try: scanner.manual_close(None)
             except Exception as e: scanner.tg_send(f"Error closing: {e}")
@@ -79,7 +84,7 @@ def check_commands(wait=0):
                 except Exception as e: scanner.tg_send(f"Error closing: {e}")
         elif txt.startswith("/help") or txt == "/start":
             scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
-                            "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now")
+                            "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
 
 def daily_summary():
     if not PAPER_TRADING or DAILY_SUMMARY_HOUR is None: return
@@ -103,6 +108,7 @@ try:                        # show /pnl in the bot's menu button
     requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
                                      {"command": "history", "description": "Coins holding now + last trades"},
+                                     {"command": "learned", "description": "Chart patterns learned from stop losses"},
                                      {"command": "closeall", "description": "Sell every open paper coin now"},
                                      {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})
 except Exception: pass

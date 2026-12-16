@@ -226,6 +226,32 @@ BLEED_FILTER    = True
 BLEED_MAX_DD    = 50    # price more than 50% below the highest high of the last 3 days
 BLEED_LOOKBACK_H = 72
 
+def fingerprint(p, dfs, price):
+    """Numbers that describe the chart at entry (used to learn which charts lose)."""
+    d5, d15, d1h = dfs.get("5m"), dfs.get("15m"), dfs.get("1h")
+    def chg(df, n):
+        if df is None or len(df) <= n: return 0.0
+        old = float(df["c"].iloc[-n - 1]); return (price / old - 1) * 100 if old else 0.0
+    peak_src = d1h if d1h is not None and len(d1h) >= 24 else d15
+    peak = float(peak_src["h"].iloc[-72:].max()) if peak_src is not None and len(peak_src) else price
+    ema50 = e_gap = 0.0
+    if d1h is not None and len(d1h) >= 50:
+        c = d1h["c"].astype(float)
+        e21, e50 = c.ewm(span=21, adjust=False).mean().iloc[-1], c.ewm(span=50, adjust=False).mean().iloc[-1]
+        ema50 = (price / e50 - 1) * 100; e_gap = (e21 / e50 - 1) * 100
+    vol = float(d15["c"].astype(float).pct_change().iloc[-24:].std() * 100) if d15 is not None and len(d15) > 25 else 0.0
+    k5 = 50.0
+    if d5 is not None and len(d5) > 10:
+        k, _ = stoch(d5); k5 = float(k.iloc[-1]) if not pd.isna(k.iloc[-1]) else 50.0
+    vtrend = 1.0
+    if d15 is not None and len(d15) > 30:
+        v = d15["v"].astype(float); prior = v.iloc[-28:-4].mean()
+        vtrend = float(v.iloc[-4:].mean() / prior) if prior else 1.0
+    tx = (p.get("txns") or {}).get("h1") or {}
+    bs = (tx.get("buys", 0) + 1) / (tx.get("sells", 0) + 1)
+    return [round(x, 3) for x in (chg(d5, 12), chg(d15, 24), chg(d15, 96), (1 - price / peak) * 100 if peak else 0,
+                                  ema50, e_gap, vol, k5, min(vtrend, 5), min(bs, 5))]
+
 def bleeding(df15, df1h, price):
     """Return a reason string if the coin is a dumped/bleeding chart, else None."""
     if price <= 0: return None
@@ -591,6 +617,9 @@ def main():
             signals = [x for x in signals if x[0] is not p]
             row["bleed"] = bl
             if len(signals) < before: print(f"BLEED FILTER skipped {p['baseToken']['symbol']}: {bl}")
+        if any(x[0] is p for x in signals):                # chart fingerprint for the "learn from losses" filter
+            fp = fingerprint(p, dfs, price)
+            signals = [(x[0], x[1], x[2] if len(x) > 2 else None, fp) if x[0] is p else x for x in signals]
         row["dip"] = (f"{h1:.0f}% " + ("UP" if trend_up else "") + ("SUP" if zone else "")) if dip else "-"
         row["support"] = f"{zone['low']:.3g}-{zone['high']:.3g}" if zone else "-"
         row.update({f"K/D_{tf}": f"{a['k']:.0f}/{a['d']:.0f}{' OS' if a['oversold'] else ''}" if a else "-"
