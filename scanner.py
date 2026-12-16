@@ -211,6 +211,27 @@ def scalp_signal(df5, df15, p):
 
 # Pump then pull back: price pumped, now retraced into the 38%-62% "golden" zone of the pump
 PUMP_PULLBACK   = True    # ON  (backtest #3)
+
+# Trend pullback (like DREGG / Jesus / JOB charts): strong run-up, now pulled back onto a support
+# that still has another support below it
+TREND_PULLBACK  = True
+TP_LOOKBACK     = 96    # look at the last 96 x 15m candles (24 hours)
+TP_MIN_RUN      = 50    # the coin ran up at least +50% (low -> high) in that time
+TP_PULL_MIN     = 12    # and is now at least 12% below that high...
+TP_PULL_MAX     = 55    # ...but not more than 55% below it (deeper = trend broken)
+
+def trend_pullback(df15, df1h, price):
+    if df15 is None or len(df15) < 40 or price <= 0: return None
+    d = df15.iloc[-TP_LOOKBACK:]
+    h, l = d["h"].astype(float).values, d["l"].astype(float).values
+    ih = int(h.argmax())
+    if ih == 0: return None
+    low, high = l[:ih + 1].min(), h[ih]
+    run = (high / low - 1) * 100
+    pull = (1 - price / high) * 100
+    if run < TP_MIN_RUN or not (TP_PULL_MIN <= pull <= TP_PULL_MAX): return None
+    if price <= low + 0.25 * (high - low): return None         # gave back most of the run = trend broken
+    return {"run": run, "pull": pull, "high": high, "low": low}
 PUMP_MIN_PCT    = 30    # pump of at least +30% (low -> high)...
 PUMP_LOOKBACK   = 24    # ...within the last 24 x 15m candles (6 hours)
 FIB_MIN, FIB_MAX = 0.382, 0.618   # pulled back 38%-62% of the pump (more = pump failed, skip)
@@ -519,6 +540,14 @@ def main():
         if sc:
             signals.append((p, [f"scalp breakout vol x{sc['vol_x']:.1f}"], None))  # paper BUY candidate
             row["scalp"] = f"x{sc['vol_x']:.1f}"
+        # ---- trend pullback onto support (15m / 1h) ----
+        tpb = trend_pullback(dfs["15m"], dfs["1h"], price) if TREND_PULLBACK else None
+        if tpb:
+            z = zone if zone is not None else find_support([dfs[tf] for tf in SUPPORT_TFS], price)
+            if z and z.get("below"):                               # on support, with more support below
+                zone = z
+                signals.append((p, [f"trend pullback: ran +{tpb['run']:.0f}%, now -{tpb['pull']:.0f}% from high, on support"], z))
+                row["trend_pb"] = f"-{tpb['pull']:.0f}%"
         # ---- pump then pull back (15m) ----
         pb = pump_pullback(dfs["15m"], price) if PUMP_PULLBACK else None
         if pb:
