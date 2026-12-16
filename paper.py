@@ -31,7 +31,7 @@ PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it f
 RUNNER         = True
 RUNNER_JUMP    = 8      # "sudden" = price up 8%+ within the last ~5 minutes...
 RUNNER_START   = 10     # ...while already at +10% or more
-RUNNER_MAX     = 200    # always sell at +200%
+RUNNER_MAX     = 0      # 0 = no upper limit (exit only by the trailing giveback below)
 RUNNER_TARGET  = 30     # aim for at least +30%; below that, protect profit at +8%
 RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
 RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
@@ -206,12 +206,12 @@ def _update(signals, prices, send, link, active=None):
                 and price / min(x[1] for x in hist) - 1 >= RUNNER_JUMP / 100):
             pos["runner"] = True; pos["rpeak"] = gain
             send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · letting it run "
-                 f"(target +{RUNNER_TARGET}–{RUNNER_MAX}%)\n{link(pair, tok)}")
+                 f"(target +{RUNNER_TARGET}%+, " + (f"max +{RUNNER_MAX}%" if RUNNER_MAX else "no limit") + ")\n" + link(pair, tok))
         if pos.get("runner"):
             pos["rpeak"] = max(pos.get("rpeak", gain), gain)
             rp = pos["rpeak"]
             floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
-            if gain >= RUNNER_MAX or gain <= floor:
+            if (RUNNER_MAX and gain >= RUNNER_MAX) or gain <= floor:
                 out = pos["tokens"] * price * (1 - FEE_PCT / 100); pnl = out - pos["sol_in"]
                 st["cash"] += out
                 st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
