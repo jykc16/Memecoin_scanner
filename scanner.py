@@ -173,15 +173,17 @@ MIN_TOUCHES     = 2     # zone needs at least 2 bounces (a broken old high count
 NEAR_PCT        = 3     # "at support" = price inside the zone or up to 3% above it
 BELOW_PCT       = 3     # ...or dipped up to 3% below it (wick into support)
 BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
+SUPPORT_OVERSOLD_BUY = False  # OFF: Support + oversold setup (set True to turn it back on)
 
 # Dip buy: 1h price drop, bought only if the 1h trend is still UP or price is at SUPPORT
-DIP_BUY       = False   # turned off
+DIP_BUY       = True    # ON  (backtest #2: 1h dip 10-20%)
+BIG_DROP_BUY  = False   # OFF (1h drop >20% at support)
 DIP_MIN_PCT   = 10      # 1h drop of at least 10%...
 DIP_MAX_PCT   = 20      # 10-20% drop: buy if 1h uptrend OR at support
                         # more than 20% drop: buy ONLY if price is at a support zone
 
 # Sudden drop: price falls fast within the last few 5m candles (buy only if uptrend or support)
-SUDDEN_DROP     = False   # turned off
+SUDDEN_DROP     = True    # ON  (backtest #1)
 SUDDEN_PCT      = 10    # fell 10%+ from the high of...
 SUDDEN_CANDLES  = 3     # ...the last 3 closed 5m candles (about 15 minutes)
 
@@ -208,7 +210,7 @@ def scalp_signal(df5, df15, p):
     return None
 
 # Pump then pull back: price pumped, now retraced into the 38%-62% "golden" zone of the pump
-PUMP_PULLBACK   = True
+PUMP_PULLBACK   = True    # ON  (backtest #3)
 PUMP_MIN_PCT    = 30    # pump of at least +30% (low -> high)...
 PUMP_LOOKBACK   = 24    # ...within the last 24 x 15m candles (6 hours)
 FIB_MIN, FIB_MAX = 0.382, 0.618   # pulled back 38%-62% of the pump (more = pump failed, skip)
@@ -481,6 +483,7 @@ def main():
         ok = bool(os_tfs)
         dip = h1 <= -DIP_MIN_PCT if DIP_BUY else False
         big_dip = h1 < -DIP_MAX_PCT
+        if big_dip and not BIG_DROP_BUY: dip = False
         zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price) if (ok or dip) else None
         trend_up = uptrend_1h(dfs["1h"]) if dip and not big_dip else False   # big drop: support only
         if dip and (trend_up or zone):
@@ -541,7 +544,7 @@ def main():
             backup = (zone or {}).get("below") is not None if SUPPORT_NEEDS_BACKUP else True
             row["trend"] = "UP" if up else "down"
             row["backup"] = "yes" if backup else "LAST"
-            if up and backup:
+            if up and backup and SUPPORT_OVERSOLD_BUY:
                 signals.append((p, os_tfs, zone))       # paper BUY candidates
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
