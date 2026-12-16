@@ -173,7 +173,7 @@ MIN_TOUCHES     = 2     # zone needs at least 2 bounces (a broken old high count
 NEAR_PCT        = 3     # "at support" = price inside the zone or up to 3% above it
 BELOW_PCT       = 3     # ...or dipped up to 3% below it (wick into support)
 BUY_NEEDS_SUPPORT = True  # paper BUY only at a support zone + 5m oversold
-SUPPORT_OVERSOLD_BUY = False  # OFF: Support + oversold setup (set True to turn it back on)
+SUPPORT_OVERSOLD_BUY = True   # ON: Support + oversold, uptrend version (backtest: highest win rate 95%)
 
 # Dip buy: 1h price drop, bought only if the 1h trend is still UP or price is at SUPPORT
 DIP_BUY       = True    # ON  (backtest #2: 1h dip 10-20%)
@@ -306,8 +306,8 @@ def pump_pullback(df15, price):
         return {"pump": pump, "retr": retr * 100, "low": low, "high": high}
     return None
 
-SUPPORT_NEEDS_UPTREND = False  # uptrend filter OFF (original Support + oversold)
-SUPPORT_NEEDS_BACKUP  = True   # don't buy at the LAST support: there must be another support zone below it
+SUPPORT_NEEDS_UPTREND = True   # only buy support when the trend is up (EMA21 > EMA50, EMA50 rising)
+SUPPORT_NEEDS_BACKUP  = False  # (the tested uptrend version doesn't need a support below)
 
 # Rug check (RugCheck public API) before every paper buy
 RUG_CHECK       = True
