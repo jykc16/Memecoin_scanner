@@ -470,6 +470,11 @@ def save_state(alerts, prices):
 # ---------- Paper trading (PC only: set PAPER_TRADING=1) ----------
 PAPER_TRADING = os.environ.get("PAPER_TRADING") == "1"
 
+def _px(p):
+    """(price, pair, liquidity USD, SOL price USD) for paper trading."""
+    import paper
+    return (float(p.get("priceUsd") or 0), p["pairAddress"], (p.get("liquidity") or {}).get("usd"), paper._sol_usd(p))
+
 def paper_link(pair, tok):
     return f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · <code>{tok}</code>"
 
@@ -479,7 +484,7 @@ def check_open_positions():
     held = paper._load()["open"]
     if not held: return 0
     pairs = ds_pairs([o["pair"] for o in held.values()])
-    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in pairs}
+    prices = {p["baseToken"]["address"]: _px(p) for p in pairs}
     active = {p["baseToken"]["address"] for p in pairs if passes(p)}
     paper.update([], prices, tg_send, paper_link, active)
     return len(held)
@@ -489,7 +494,7 @@ def manual_close(which=None):
     import paper
     held = paper._load()["open"]
     pairs = ds_pairs([o["pair"] for o in held.values()])
-    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in pairs}
+    prices = {p["baseToken"]["address"]: _px(p) for p in pairs}
     paper.close_positions(prices, tg_send, paper_link, which)
 
 def setups_text():
@@ -514,7 +519,8 @@ def setups_text():
              ("TP +%g%%" % P.TP_MIN_PCT if P.TP_FIXED else f"TP +{P.TP_MIN_PCT}-{P.TP_MAX_PCT}%")
              + (f" · 🚀 pump mode at +{P.RUNNER_START}% jump: " + (f"max +{P.RUNNER_MAX}%" if P.RUNNER_MAX else "no limit") if P.RUNNER else ""),
              f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · no re-buy {P.SL_COOLDOWN_H}h after stop loss",
-             f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit"]
+             f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit",
+             f"{on(P.REALISTIC)} Realistic fills: price impact from liquidity + {P.SLIPPAGE_PCT}% slippage + {P.FEE_PCT}% fee each way"]
     return "\n".join(lines)
 
 def handle_command(txt):
@@ -534,12 +540,12 @@ def run_paper(cands, signals):
         if ok: safe.append(sig)
         else: print(f"RUG CHECK blocked {sig[0]['baseToken']['symbol']}: {why}")
     signals = safe
-    prices = {p["baseToken"]["address"]: (float(p.get("priceUsd") or 0), p["pairAddress"]) for p in cands}
+    prices = {p["baseToken"]["address"]: _px(p) for p in cands}
     active = set(prices)                               # passed all filters this scan
     held = paper._load()["open"]
     missing = [o["pair"] for t, o in held.items() if t not in prices]
     for p in ds_pairs(missing):                       # coins we hold that left the trending list
-        prices[p["baseToken"]["address"]] = (float(p.get("priceUsd") or 0), p["pairAddress"])
+        prices[p["baseToken"]["address"]] = _px(p)
         if passes(p): active.add(p["baseToken"]["address"])
     st = paper.update(signals, prices, tg_send, paper_link, active)
     print("PAPER:", paper._summary(st))

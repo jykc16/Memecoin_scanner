@@ -74,7 +74,7 @@ def close_positions(prices, send, link, which=None):
         for tok, pos in list(st["open"].items()):
             if which and pos["sym"].lower() != which.lower(): continue
             price = (prices.get(tok) or (pos.get("now") or pos["last_buy"], pos["pair"]))[0] or pos.get("now") or pos["last_buy"]
-            out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+            out = _sell_out(pos, price)
             pnl = out - pos["sol_in"]
             gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
             st["cash"] += out
@@ -229,8 +229,33 @@ def by_setup(closed):
                    f"P&L {sum(c['pnl_sol'] for c in rs):+.3f} SOL")
     return out
 
+# ---------- Realistic fills (price impact from pool liquidity + slippage) ----------
+REALISTIC     = True    # True = fills include price impact and slippage, like a real Jupiter swap
+SLIPPAGE_PCT  = 0.5     # extra slippage per buy and per sell (price moves while the swap confirms)
+
+def _sol_usd(p):
+    try:
+        if (p.get("quoteToken") or {}).get("symbol", "").upper() in ("SOL", "WSOL"):
+            return float(p["priceUsd"]) / float(p["priceNative"])
+    except Exception: pass
+    return None
+
+def _impact(pos, sol):
+    """Price impact (fraction) of trading `sol` SOL in this pool. Constant-product: size / half the liquidity."""
+    liq, su = pos.get("liq"), pos.get("sol_usd")
+    if not REALISTIC or not liq or not su: return 0.0
+    return min(0.5, sol * su / (liq / 2))
+
+def _sell_out(pos, price):
+    """SOL received when selling the whole position at `price` (after impact, slippage and fee)."""
+    val = pos["tokens"] * price
+    cost = (_impact(pos, val) + SLIPPAGE_PCT / 100) if REALISTIC else 0.0
+    return val * (1 - cost) * (1 - FEE_PCT / 100)
+
 def _buy(pos, price, sol):
-    tokens = sol * (1 - FEE_PCT / 100) / price
+    cost = (_impact(pos, sol) + SLIPPAGE_PCT / 100) if REALISTIC else 0.0
+    pos["impact_pct"] = round(cost * 100, 2)
+    tokens = sol * (1 - FEE_PCT / 100) / (price * (1 + cost))
     pos["tokens"] += tokens; pos["sol_in"] += sol
     pos["avg"] = pos["sol_in"] / pos["tokens"]          # break-even price incl. fees
     pos["last_buy"] = price
@@ -248,7 +273,9 @@ def _update(signals, prices, send, link, active=None):
     # 1) manage open positions
     for tok, pos in list(st["open"].items()):
         if tok not in prices: continue
-        price, pair = prices[tok]
+        price, pair = prices[tok][0], prices[tok][1]
+        if len(prices[tok]) > 2 and prices[tok][2]: pos["liq"] = prices[tok][2]
+        if len(prices[tok]) > 3 and prices[tok][3]: pos["sol_usd"] = prices[tok][3]
         if price <= 0: continue
         pos["now"] = price
         gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
@@ -265,7 +292,7 @@ def _update(signals, prices, send, link, active=None):
             rp = pos["rpeak"]
             floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
             if (RUNNER_MAX and gain >= RUNNER_MAX) or gain <= floor:
-                out = pos["tokens"] * price * (1 - FEE_PCT / 100); pnl = out - pos["sol_in"]
+                out = _sell_out(pos, price); pnl = out - pos["sol_in"]
                 st["cash"] += out
                 st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
                                      "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "PUMP",
@@ -281,7 +308,7 @@ def _update(signals, prices, send, link, active=None):
             why = ("TP" if gain >= SCALP_TP_PCT else "SL" if gain <= -SCALP_SL_PCT
                    else "TIME" if mins >= SCALP_MAX_MIN else None)
             if why:
-                out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+                out = _sell_out(pos, price)
                 pnl = out - pos["sol_in"]
                 st["cash"] += out
                 st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
@@ -298,7 +325,7 @@ def _update(signals, prices, send, link, active=None):
             sell = gain >= TP_MIN_PCT
         else:
             sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
-        out = pos["tokens"] * price * (1 - FEE_PCT / 100)
+        out = _sell_out(pos, price)
         stop = out - pos["sol_in"] <= -STOP_LOSS_SOL
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
                    and out - pos["sol_in"] >= 0)
@@ -373,7 +400,8 @@ def _update(signals, prices, send, link, active=None):
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
                "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999,
-               "setup": _setup_name(tfs), "fp": fp}
+               "setup": _setup_name(tfs), "fp": fp,
+               "liq": (p.get("liquidity") or {}).get("usd"), "sol_usd": _sol_usd(p)}
         _buy(pos, price, size)
         st["cash"] -= size
         st["open"][tok] = pos
@@ -381,7 +409,8 @@ def _update(signals, prices, send, link, active=None):
                  else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
                       + f" · add every −{DCA_STEP_PCT}% · SL −{STOP_LOSS_SOL:g} SOL")
         title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
-        send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}\n"
+        send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}"
+             + (f" (impact+slip {pos.get('impact_pct', 0):.1f}%)" if REALISTIC else "") + "\n"
              f"{('📍 Support $%.8g–$%.8g · ' % (zone['low'], zone['high'])) if zone else ''}Reason: {' + '.join(tfs)} · {rules}\n"
              f"{link(p['pairAddress'], tok)}\n{_summary(st)}")
 
