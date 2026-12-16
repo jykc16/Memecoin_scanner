@@ -7,7 +7,7 @@ import json, time, html, threading
 from datetime import datetime, timezone, timedelta
 MYT = timezone(timedelta(hours=8))
 
-ENTRY_SOL     = 1.0     # first buy (4 coins x 1 SOL = 4 SOL, 6 SOL reserved for adds)
+ENTRY_SOL     = 1.0     # first buy (5 coins x 1 SOL = 5 SOL, 5 SOL reserved for adds)
 ADD_SOL       = 1.0     # each average-down buy
 DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
 MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
@@ -15,7 +15,7 @@ TP_FIXED      = True    # True = sell as soon as the coin is +TP_MIN_PCT (sudden
 TP_MIN_PCT    = 5       # fixed take-profit: +5% over average price
 TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+10%)
 TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
-MAX_OPEN      = 4       # max coins held at the same time
+MAX_OPEN      = 5       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # sell a coin if its loss reaches 1 SOL (backtest: better than 0.5)
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
@@ -36,7 +36,7 @@ RUNNER_MAX     = 0      # 0 = no upper limit (exit only by the trailing giveback
 RUNNER_TARGET  = 30     # aim for at least +30%; below that, protect profit at +8%
 RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
 RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
-RESERVE_SOL   = 6.0     # new coins never use this last 6 SOL; it is kept for averaging down
+RESERVE_SOL   = 5.0     # new coins never use this last 5 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
 STATE_FILE    = "paper_trades.json"
