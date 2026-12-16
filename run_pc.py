@@ -11,7 +11,15 @@ PAPER_TRADING  = True       # fake trades with real prices (settings in paper.py
 POSITION_CHECK_SEC = 45     # check open paper coins for TP / add / stop loss every 45 seconds
 SCAN_EVERY_MIN = 5          # a new scan starts every 5 minutes (or right after the last one if it took longer)
 
+# Token can also live in telegram.txt (line 1 = token, line 2 = chat ID), so updating run_pc.py
+# never wipes it. The bot creates telegram.txt for you the first time it starts.
+_cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram.txt")
+if "PASTE" in TG_TOKEN and os.path.exists(_cfg):
+    _l = [x.strip() for x in open(_cfg, encoding="utf-8").read().splitlines() if x.strip()]
+    if len(_l) >= 2: TG_TOKEN, TG_CHAT_ID = _l[0], _l[1]
 TG_TOKEN, TG_CHAT_ID = TG_TOKEN.strip(), str(TG_CHAT_ID).strip()
+if "PASTE" not in TG_TOKEN and not os.path.exists(_cfg):
+    open(_cfg, "w", encoding="utf-8").write(f"{TG_TOKEN}\n{TG_CHAT_ID}\n")
 import requests as _rq
 if "PASTE" in TG_TOKEN or "PASTE" in TG_CHAT_ID:
     print("\n[ERROR] Open run_pc.py in Notepad and paste your bot token and chat ID inside the quotes.\n")
@@ -84,7 +92,13 @@ def check_commands(wait=0):
                 except Exception as e: scanner.tg_send(f"Error closing: {e}")
         elif txt.startswith("/help") or txt == "/start":
             scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
+                            "/setups - buy setups and rules in use now\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
+        elif txt.startswith("/"):                  # newer commands live in scanner.py (no run_pc.py update needed)
+            try:
+                reply = scanner.handle_command(txt) if hasattr(scanner, "handle_command") else None
+                if reply: scanner.tg_send(reply)
+            except Exception as e: scanner.tg_send(f"Error: {e}")
 
 def daily_summary():
     if not PAPER_TRADING or DAILY_SUMMARY_HOUR is None: return
@@ -108,6 +122,7 @@ try:                        # show /pnl in the bot's menu button
     requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
                                      {"command": "history", "description": "Coins holding now + last trades"},
+                                     {"command": "setups", "description": "Buy setups and rules in use now"},
                                      {"command": "learned", "description": "Chart patterns learned from stop losses"},
                                      {"command": "closeall", "description": "Sell every open paper coin now"},
                                      {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})
