@@ -18,7 +18,7 @@ TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
 MAX_OPEN      = 5       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
 STOP_LOSS_SOL = 1.0     # cut a coin when its loss reaches 1 SOL (backtest profile F: steadiest)
-MC_CUT_USD    = 100_000 # extra safety: also cut if the coin's market cap falls below $100K
+MC_CUT_USD    = 0       # OFF: backtest showed the $100K market-cap cut causes extra losing cuts
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
 DAILY_LOSS_LIMIT_SOL = 0    # 0 = OFF (no daily loss limit)
 # Scalp trades: fast in and out, no averaging down
