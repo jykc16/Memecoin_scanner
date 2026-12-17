@@ -9,7 +9,7 @@ TG_CHAT_ID = os.environ.get("TG_CHAT_ID", "")
 
 # Same filters as your DexScreener link
 DEXES     = {"pumpswap", "raydium"}
-MIN_LIQ   = 10_000
+MIN_LIQ   = 20_000
 MIN_FDV   = 100_000
 MIN_AGE_H = 24
 MIN_VOL24 = 100_000
