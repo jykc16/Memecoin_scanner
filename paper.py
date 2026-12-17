@@ -123,7 +123,8 @@ def report(st=None):
         hour=0, minute=0, second=0, microsecond=0).timestamp())
     lines = ["📊 <b>PAPER TRADING P&L</b>",
              f"🎯 Today {t_pnl:+.3f} / {DAILY_TARGET_SOL:g} SOL target"
-             + (" ✅ reached, no new coins today" if t_pnl >= DAILY_TARGET_SOL else ""),
+             + (" ✅ reached, no new coins today" if t_pnl >= DAILY_TARGET_SOL
+                or st.get("target_day") == datetime.now(MYT).strftime("%Y-%m-%d") else ""),
              f"Wallet <b>{_equity(st):.2f} SOL</b> (start {START_BALANCE:g}, {(_equity(st)/START_BALANCE-1)*100:+.1f}%) · free {st['cash']:.2f} SOL",
              block("Today", [c for c in closed if c["closed"] >= today0]),
              block("7 days", [c for c in closed if c["closed"] >= now - 7 * 86400]),
@@ -369,7 +370,7 @@ def _update(signals, prices, send, link, active=None):
     today0 = datetime.now(MYT).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     today_pnl = sum(c["pnl_sol"] for c in st["closed"] if c["closed"] >= today0)
     day = datetime.now(MYT).strftime("%Y-%m-%d")
-    if DAILY_TARGET_SOL and today_pnl >= DAILY_TARGET_SOL:
+    if DAILY_TARGET_SOL and (today_pnl >= DAILY_TARGET_SOL or st.get("target_day") == day):   # once hit, stay locked all day
         if st.get("target_day") != day:
             st["target_day"] = day
             send(f"🎯 <b>DAILY TARGET HIT</b>  +{today_pnl:.3f} SOL today (target {DAILY_TARGET_SOL:g})\n"
