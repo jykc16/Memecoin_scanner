@@ -546,10 +546,10 @@ def _run_backtest_job():
         rows = []
         for real in bt.COST_TESTS:
             for pname0, prof in bt.PROFILES:
-              for extra in getattr(bt, "EXTRA_TESTS", [()]):
-                pname = (pname0 + " +bleed-sup") if extra else pname0
+              for slabel, sset in getattr(bt, "SETUP_SETS", [("bot", None)]):
+                pname = f"{pname0} | {slabel}"
                 r = bt.wallet_test(data, sigs, (bt.DAILY_LOSS_TESTS or [0])[0], None,
-                                   (bt.RUNNER_TESTS or [True])[-1], (bt.BLEED_TESTS or [True])[-1], real, prof, extra)
+                                   (bt.RUNNER_TESTS or [True])[-1], (bt.BLEED_TESTS or [True])[-1], real, prof, (), sset)
                 rows.append((real, pname, r))
         days = sum((d5["t"].iloc[-1] - d5["t"].iloc[0]) / 86400 for _, d5, _, _ in data) / len(data)
         lines = [f"🧪 <b>BACKTEST</b> · {len(data)} coins · ~{days:.1f} days · setups: {', '.join(bt.WALLET_SETUPS)}"]

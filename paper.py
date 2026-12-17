@@ -37,7 +37,7 @@ RUNNER_MAX     = 0      # 0 = no upper limit (exit only by the trailing giveback
 RUNNER_TARGET  = 30     # aim for at least +30%; below that, protect profit at +8%
 RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
 RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
-RESERVE_SOL   = 5.0     # new coins never use this last 5 SOL; it is kept for averaging down
+RESERVE_SOL   = 3.0     # new coins never use this last 3 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 0.3     # DEX fee per buy and per sell (Raydium / PumpSwap pools are about 0.25%)
 STATE_FILE    = "paper_trades.json"
