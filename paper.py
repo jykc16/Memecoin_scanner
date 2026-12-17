@@ -343,7 +343,7 @@ def _update(signals, prices, send, link, active=None):
             if stop: st.setdefault("sl_block", {})[tok] = now
             hrs = (now - pos["opened"]) / 3600
             title = ("✅ <b>PAPER SELL (TP)</b>" if sell
-                     else f"🛑 <b>PAPER CUT LOSS (MC ${pos['mc']/1000:.0f}K < ${MC_CUT_USD/1000:.0f}K)</b>" if stop and mc_cut
+                     else f"🛑 <b>PAPER CUT LOSS (MC ${pos['mc']/1000:.0f}K, under ${MC_CUT_USD/1000:.0f}K)</b>" if stop and mc_cut
                      else "🛑 <b>PAPER STOP LOSS</b>" if stop
                      else f"⏱ <b>PAPER SELL (break-even after {TIME_LIMIT_H}h)</b>")
             send(f"{title} {html.escape(pos['sym'])}  {gain:+.1f}%\n"
@@ -413,7 +413,7 @@ def _update(signals, prices, send, link, active=None):
         rules = (f"TP +{SCALP_TP_PCT}% · SL −{SCALP_SL_PCT}% · max {SCALP_MAX_MIN} min · no adds" if size == SCALP_SOL and pos["setup"] == "Scalp"
                  else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
                       + f" · add every −{DCA_STEP_PCT}% · "
-                      + (f"SL −{STOP_LOSS_SOL:g} SOL" if STOP_LOSS_SOL else f"cut if MC < ${MC_CUT_USD/1000:.0f}K"))
+                      + (f"SL −{STOP_LOSS_SOL:g} SOL" if STOP_LOSS_SOL else f"cut if MC under ${MC_CUT_USD/1000:.0f}K"))
         title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
         send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}"
              + (f" (impact+slip {pos.get('impact_pct', 0):.1f}%)" if REALISTIC else "") + "\n"

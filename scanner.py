@@ -505,14 +505,14 @@ def setups_text():
              "<b>Buy setups</b>",
              f"{on(SUDDEN_DROP)} ⚡ Sudden drop: -{SUDDEN_PCT}% in ~15 min, with uptrend or support",
              f"{on(DIP_BUY)} 📉 1h dip {DIP_MIN_PCT}-{DIP_MAX_PCT}%, with uptrend or support",
-             f"{on(DIP_BUY and BIG_DROP_BUY)} 📉 1h big drop >{DIP_MAX_PCT}%, at support only",
+             f"{on(DIP_BUY and BIG_DROP_BUY)} 📉 1h big drop over {DIP_MAX_PCT}%, at support only",
              f"{on(PUMP_PULLBACK)} 🚀 Pump pullback: +{PUMP_MIN_PCT}% in 6h, pulled back {FIB_MIN*100:.0f}-{FIB_MAX*100:.0f}%",
              f"{on(TREND_PULLBACK)} 📈 Trend pullback: +{TP_MIN_RUN}% in 24h, -{TP_PULL_MIN}-{TP_PULL_MAX}% from high, on support with support below",
              f"{on(SUPPORT_OVERSOLD_BUY)} 🎯 Support + 5m oversold"
              + (" + uptrend" if SUPPORT_NEEDS_UPTREND else "") + (" + support below" if SUPPORT_NEEDS_BACKUP else ""),
              f"{on(SCALP)} ⚡ Scalp", "",
              "<b>Filters</b>",
-             f"{on(RUG_CHECK)} 🛡 Rug check · {on(BLEED_FILTER)} 🩸 Bleeding charts (>{BLEED_MAX_DD}% below 3d peak or 1h downtrend)",
+             f"{on(RUG_CHECK)} 🛡 Rug check · {on(BLEED_FILTER)} 🩸 Bleeding charts (over {BLEED_MAX_DD}% below 3d peak or 1h downtrend)",
              f"{on(P.LEARN)} 🧠 Learn from stop losses · ✅ Active coins (1h vol ≥ ${MIN_VOL_1H/1000:.0f}K, ≥{MIN_TXNS_1H} trades)",
              f"DexScreener: liq ≥ ${MIN_LIQ/1000:.0f}K · FDV ≥ ${MIN_FDV/1000:.0f}K · age ≥ {MIN_AGE_H}h · 24h vol ≥ ${MIN_VOL24/1000:.0f}K", "",
              "<b>Trade rules</b>",
@@ -520,7 +520,7 @@ def setups_text():
              ("TP +%g%%" % P.TP_MIN_PCT if P.TP_FIXED else f"TP +{P.TP_MIN_PCT}-{P.TP_MAX_PCT}%")
              + (f" · 🚀 pump mode at +{P.RUNNER_START}% jump: " + (f"max +{P.RUNNER_MAX}%" if P.RUNNER_MAX else "no limit") if P.RUNNER else ""),
              ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
-              + (f"cut loss if MC < ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
+              + (f"cut loss if MC under ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
               + f"no re-buy {P.SL_COOLDOWN_H}h after a cut"),
              f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target"
              + (f" / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit" if P.DAILY_LOSS_LIMIT_SOL else " · no daily loss limit"),
