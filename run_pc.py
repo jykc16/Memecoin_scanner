@@ -98,7 +98,7 @@ def check_commands(wait=0):
             scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
                             "/setups - buy setups and rules in use now\n"
                             "/settings - see settings · /set NAME VALUE - change one (e.g. /set reserve 3)\n"
-                            "/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
+                            "/backtest - run the backtest · /gridtest - grid scalping test\n/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
         elif txt.startswith("/"):                  # newer commands live in scanner.py (no run_pc.py update needed)
             try:
@@ -107,7 +107,7 @@ def check_commands(wait=0):
             except Exception as e: scanner.tg_send(f"Error: {e}")
 
 GITHUB_RAW = "https://raw.githubusercontent.com/jykc16/Memecoin_scanner/main/"
-UPDATE_FILES = ["scanner.py", "paper.py", "backtest.py", "run_pc.py"]
+UPDATE_FILES = ["scanner.py", "paper.py", "backtest.py", "grid_test.py", "run_pc.py"]
 
 def self_update():
     """/update: download the newest bot files from GitHub, keep a backup, then restart.
@@ -160,6 +160,7 @@ try:                        # show /pnl in the bot's menu button
                                      {"command": "history", "description": "Coins holding now + last trades"},
                                      {"command": "setups", "description": "Buy setups and rules in use now"},
                                      {"command": "backtest", "description": "Run the backtest (/backtest fresh = new data)"},
+                                     {"command": "gridtest", "description": "Grid scalping test (/gridtest fresh = new data)"},
                                      {"command": "settings", "description": "See settings (/set NAME VALUE to change)"},
                                      {"command": "update", "description": "Get the newest bot from GitHub + restart"},
                                      {"command": "learned", "description": "Chart patterns learned from stop losses"},

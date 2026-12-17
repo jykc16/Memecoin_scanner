@@ -657,6 +657,21 @@ def handle_command(txt):
         return msg
     if txt.startswith("/setups") or txt.startswith("/setup"):
         return setups_text()
+    if txt.startswith("/gridtest"):
+        if _bt_running["on"]: return "🧪 A test is already running, please wait."
+        import threading
+        if not os.path.exists("grid_test.py"): return "grid_test.py is not in the scanner folder. Type /update first."
+        if "fresh" in txt and os.path.exists("grid_cache.pkl"): os.remove("grid_cache.pkl")
+        def job():
+            try:
+                import importlib, grid_test; importlib.reload(grid_test)
+                grid_test.main(report=lambda t: tg_send("<pre>" + html.escape(t) + "</pre>"))
+            except Exception as e: tg_send(f"Grid test error: {html.escape(str(e))}")
+            finally: _bt_running["on"] = False
+        _bt_running["on"] = True
+        threading.Thread(target=job, daemon=True).start()
+        return ("🧪 Grid scalp test started" + (" with saved data (about 1 min)." if os.path.exists("grid_cache.pkl")
+                else " - downloading 1-minute candles (about 15-20 min).") + "\nResults will be sent here.")
     if txt.startswith("/backtest"):
         if _bt_running["on"]: return "🧪 A backtest is already running, please wait."
         import os, threading

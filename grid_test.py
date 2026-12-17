@@ -1,0 +1,128 @@
+# Grid / range scalping backtest on 1-minute candles.
+# Idea: when a coin moves sideways in a tight range, buy near the bottom of the range and sell a few % higher.
+# Run: double-click run_grid_test.bat, or type /gridtest in Telegram.
+import os, time, pickle, itertools
+import pandas as pd
+import scanner as s
+import backtest as bt
+
+SIZE_SOL     = 0.5     # each scalp buy
+FEE_PCT      = 0.3     # DEX fee per buy and per sell
+LOOK_MIN     = 60      # range = high/low of the last 60 one-minute candles
+MAX_WIDTH    = 12      # skip ranges wider than 12% (not sideways)
+BUY_ZONE     = 0.25    # buy when price is in the bottom 25% of the range
+MAX_HOLD_MIN = 60      # sell whatever the result after 60 minutes
+COOLDOWN_MIN = 60      # after a stop, wait 60 minutes before scalping that coin again
+PAGES        = 3       # 3 x 1000 one-minute candles = about 2 days per coin
+CACHE_HOURS  = 6
+
+# Settings to compare: every mix of these is tested
+TP_TESTS     = [2, 3, 4]     # sell at +X% above the buy price (round-trip costs are about 1-1.6%)
+WIDTH_TESTS  = [3, 5, 7]     # range must be at least X% wide
+STOP_TESTS   = [2, 4]        # stop if price falls X% below the range bottom
+SHOW_TOP     = 8             # best 8 settings shown for each fill type
+SLIP_TESTS   = [("paper (fees only)", 0.0), ("realistic (0.5% slip)", 0.5), ("good fills (0.2% slip)", 0.2)]
+
+def candles_1m(pool):
+    out, before = [], None
+    for _ in range(PAGES):
+        p = {"aggregate": 1, "limit": 1000, "currency": "usd"}
+        if before: p["before_timestamp"] = before
+        j = s.gt_get(f"/networks/solana/pools/{pool}/ohlcv/minute", p)
+        rows = ((j.get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+        if not rows: break
+        out += rows; before = int(min(r[0] for r in rows))
+        if len(rows) < 1000: break
+    if not out: return None
+    df = pd.DataFrame(out, columns=["t", "o", "h", "l", "c", "v"]).astype(float)
+    df = df.drop_duplicates("t").sort_values("t").reset_index(drop=True)
+    return df.iloc[:-1]
+
+def load():
+    if os.path.exists("grid_cache.pkl"):
+        try:
+            ts, data = pickle.load(open("grid_cache.pkl", "rb"))
+            if time.time() - ts < CACHE_HOURS * 3600 and data:
+                print(f"Using cached 1m candles ({len(data)} coins). Delete grid_cache.pkl for fresh data.\n")
+                return data
+        except Exception: pass
+    coins = bt.universe(); data = []
+    print(f"Downloading 1-minute candles for {len(coins)} coins (about 7 sec each)...")
+    for n, p in enumerate(coins, 1):
+        sym = p["baseToken"]["symbol"]
+        try: df = candles_1m(p["pairAddress"])
+        except Exception as e: df = None; print(" ", sym, "error", e)
+        ok = df is not None and len(df) >= 300
+        print(f"{n:>2}. {sym:<12} {len(df) if df is not None else 0} candles {'ok' if ok else 'skipped'}")
+        if ok:
+            hi = df["h"].rolling(LOOK_MIN).max().shift(1); lo = df["l"].rolling(LOOK_MIN).min().shift(1)
+            hi2 = df["h"].rolling(LOOK_MIN).max().shift(LOOK_MIN + 1); lo2 = df["l"].rolling(LOOK_MIN).min().shift(LOOK_MIN + 1)
+            data.append((sym, (p.get("liquidity") or {}).get("usd") or bt.ASSUMED_LIQ,
+                         df[["t", "o", "h", "l", "c"]].values, hi.values, lo.values, hi2.values, lo2.values))
+    pickle.dump((time.time(), data), open("grid_cache.pkl", "wb"))
+    return data
+
+def run_coin(c, tp, wmin, stop, slip, sol_usd):
+    sym, liq, a, hi, lo, hi2, lo2 = c
+    fee = FEE_PCT / 100
+    cost = min(0.5, SIZE_SOL * sol_usd / (liq / 2)) + slip / 100
+    res = []; pos = None; wait = 0
+    for i in range(2 * LOOK_MIN + 2, len(a)):
+        t, o, h, l, cl = a[i]
+        if pos:
+            px0, r_lo, t0 = pos; fill = None
+            stop_px = r_lo * (1 - stop / 100)
+            if l <= stop_px: fill, kind = min(o, stop_px), "stop"
+            elif h >= px0 * (1 + tp / 100): fill, kind = px0 * (1 + tp / 100), "tp"
+            elif t - t0 >= MAX_HOLD_MIN * 60: fill, kind = cl, "time"
+            if fill:
+                tokens = SIZE_SOL * (1 - fee) / (px0 * (1 + cost))
+                pnl = tokens * fill * (1 - cost) * (1 - fee) - SIZE_SOL
+                res.append((pnl, kind)); pos = None
+                if kind == "stop": wait = t + COOLDOWN_MIN * 60
+            continue
+        if t < wait: continue
+        H, L, H2, L2 = hi[i], lo[i], hi2[i], lo2[i]
+        if not (H > 0 and L > 0 and H2 > 0 and L2 > 0): continue
+        width = (H / L - 1) * 100
+        if width < wmin or width > MAX_WIDTH: continue
+        if H2 > H * 1.03 or L2 < L * 0.97: continue          # the hour before was inside the same range = sideways
+        if L <= cl <= L + BUY_ZONE * (H - L) and cl * (1 + tp / 100) < H * 1.01:
+            pos = (cl, L, t)
+    return res
+
+def main(report=print):
+    t0 = time.time()
+    data = load()
+    if not data: report("No coins with 1-minute candles."); return
+    su = bt.sol_price()
+    hours = sum((c[2][-1][0] - c[2][0][0]) / 3600 for c in data) / len(data)
+    lines = [f"GRID SCALP TEST · {len(data)} coins · about {hours:.0f}h of 1m candles each · {SIZE_SOL:g} SOL per buy · "
+             f"fee {FEE_PCT}% · SOL ${su:.0f}", ""]
+    best = {}
+    for label, slip in SLIP_TESTS:
+        lines.append(f"== {label} ==")
+        lines.append(f"{'TP%':>4}{'width':>6}{'stop':>5}{'trades':>7}{'win%':>6}{'stops':>6}{'P&L SOL':>9}{'worst':>7}")
+        rows = []
+        for tp, wmin, stop in itertools.product(TP_TESTS, WIDTH_TESTS, STOP_TESTS):
+            r = [x for c in data for x in run_coin(c, tp, wmin, stop, slip, su)]
+            n = len(r); w = sum(1 for p, _ in r if p > 0)
+            tot = sum(p for p, _ in r); st = sum(1 for _, k in r if k == "stop")
+            worst = min([p for p, _ in r], default=0)
+            rows.append((tot, tp, wmin, stop, n, w, st, worst))
+        for tot, tp, wmin, stop, n, w, st, worst in sorted(rows, reverse=True)[:SHOW_TOP]:
+            lines.append(f"{tp:>4g}{wmin:>5g}%{stop:>4g}%{n:>7}{w/max(1,n)*100:>5.0f}%{st:>6}{tot:>+9.2f}{worst:>+7.2f}")
+        best[label] = rows and max(rows)
+        lines.append("")
+    b = best.get(SLIP_TESTS[1][0])
+    if b and b[0] > 0:
+        lines.append(f"⭐ Best realistic: TP {b[1]:g}% · range ≥{b[2]:g}% · stop {b[3]:g}% → {b[0]:+.2f} SOL, "
+                     f"{b[5]/max(1,b[4])*100:.0f}% win, {b[4]} trades")
+    else:
+        lines.append("❌ No setting made a profit with realistic fills. Grid scalping doesn't beat the fees on these coins.")
+    lines.append(f"Took {(time.time()-t0)/60:.1f} min")
+    report("\n".join(lines))
+
+if __name__ == "__main__":
+    main()
+    input("\nPress Enter to close...")
