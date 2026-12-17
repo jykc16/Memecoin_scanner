@@ -26,7 +26,7 @@ SCALP_SOL      = 1.0    # size of a scalp buy
 SCALP_TP_PCT   = 4      # sell at +4%
 SCALP_SL_PCT   = 3      # sell at -3%
 SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
-TIME_LIMIT_H  = 0       # time limit OFF (set e.g. 24 to sell at break-even after 24h)
+TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-even (backtest: best realistic result)
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 # Sudden pump: if a held coin jumps fast, don't sell at +10%, let it run to +30%..+200%
@@ -39,7 +39,7 @@ RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
 RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
 RESERVE_SOL   = 5.0     # new coins never use this last 5 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
-FEE_PCT       = 1.0     # assumed fee + slippage per buy and per sell
+FEE_PCT       = 0.3     # DEX fee per buy and per sell (Raydium / PumpSwap pools are about 0.25%)
 STATE_FILE    = "paper_trades.json"
 
 def _load():
