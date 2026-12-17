@@ -223,7 +223,7 @@ TP_PULL_MAX     = 50    # ...but not more than 50% below it (deeper = trend brok
 # Avoid "bleeding" charts (like Punch / LOOKSMAX): big spike, then a long slide with lower highs.
 # Blocks ALL buy setups on that coin.
 BLEED_FILTER    = True
-BLEED_SUPPORT_BUY = True   # exception: a bleeding coin can still be bought on support with more support below + 5m oversold
+BLEED_SUPPORT_BUY = False  # OFF: backtest (0.3% fee, 12h exit) - same P&L, bigger drop, fewer trades. True = buy bleeding coins on support
 BLEED_MAX_DD    = 50    # price more than 50% below the highest high of the last 3 days
 BLEED_LOOKBACK_H = 72
 
