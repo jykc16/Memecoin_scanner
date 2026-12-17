@@ -421,7 +421,7 @@ def build_msg(p, res, buy_ratio, os_tfs, zone=None):
              ""]
     for tf, a in res.items():
         if not a: lines.append(f"{tf}: no data"); continue
-        tags = ("🟡 oversold" if a["oversold"] else "🟢 K>D" if a["confirm"] else "🔴") + (" · cross up" if a["buy"] else "") + \
+        tags = ("🟡 oversold" if a["oversold"] else "🟢 K above D" if a["confirm"] else "🔴") + (" · cross up" if a["buy"] else "") + \
                (" · EMA↑" if a["ema_up"] else "") + \
                (f" · ⚡vol x{a['vol_x']:.1f}" if a["vol_x"] >= VOL_SPIKE_X else "")
         lines.append(f"<code>{tf:>3}</code> K {a['k']:.0f} / D {a['d']:.0f} · {tags} · RSI {a['rsi']:.0f}")
@@ -660,7 +660,7 @@ def main():
                        f"<b>{html.escape(p['baseToken']['symbol'])}</b> · price ${price:.8g} · "
                        f"MC {fmt_usd(p.get('marketCap') or p.get('fdv'))}\n"
                        + (support_text(zone) + "\n" if zone else "")
-                       + ("📈 1h trend still up (EMA21 > EMA50)\n" if trend_up else "")
+                       + ("📈 1h trend still up (EMA21 above EMA50)\n" if trend_up else "")
                        + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                 alert(msg); last_alert[dkey] = time.time(); n_sent += 1
         # ---- sudden drop (5m) ----
