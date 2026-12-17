@@ -209,6 +209,7 @@ def _summary(st):
 
 def _setup_name(tfs):
     t = " ".join(tfs)
+    if "bleed dip" in t: return "Bleed dip on support"
     if "scalp" in t: return "Scalp"
     if "trend pullback" in t: return "Trend pullback"
     if "pump" in t: return "Pump pullback"

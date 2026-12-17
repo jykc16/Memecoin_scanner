@@ -223,6 +223,7 @@ TP_PULL_MAX     = 50    # ...but not more than 50% below it (deeper = trend brok
 # Avoid "bleeding" charts (like Punch / LOOKSMAX): big spike, then a long slide with lower highs.
 # Blocks ALL buy setups on that coin.
 BLEED_FILTER    = True
+BLEED_SUPPORT_BUY = True   # exception: a bleeding coin can still be bought on support with more support below + 5m oversold
 BLEED_MAX_DD    = 50    # price more than 50% below the highest high of the last 3 days
 BLEED_LOOKBACK_H = 72
 
@@ -510,7 +511,8 @@ def setups_text():
              f"{on(TREND_PULLBACK)} 📈 Trend pullback: +{TP_MIN_RUN}% in 24h, -{TP_PULL_MIN}-{TP_PULL_MAX}% from high, on support with support below",
              f"{on(SUPPORT_OVERSOLD_BUY)} 🎯 Support + 5m oversold"
              + (" + uptrend" if SUPPORT_NEEDS_UPTREND else "") + (" + support below" if SUPPORT_NEEDS_BACKUP else ""),
-             f"{on(SCALP)} ⚡ Scalp", "",
+             f"{on(SCALP)} ⚡ Scalp",
+             f"{on(BLEED_FILTER and BLEED_SUPPORT_BUY)} 🩸 Bleed dip on support: bleeding coin, 5m oversold, on support with support below", "",
              "<b>Filters</b>",
              f"{on(RUG_CHECK)} 🛡 Rug check · {on(BLEED_FILTER)} 🩸 Bleeding charts (over {BLEED_MAX_DD}% below 3d peak or 1h downtrend)",
              f"{on(P.LEARN)} 🧠 Learn from stop losses · ✅ Active coins (1h vol ≥ ${MIN_VOL_1H/1000:.0f}K, ≥{MIN_TXNS_1H} trades)",
@@ -543,9 +545,11 @@ def _run_backtest_job():
             tg_send("🧪 Backtest: no coin data could be downloaded."); return
         rows = []
         for real in bt.COST_TESTS:
-            for pname, prof in bt.PROFILES:
+            for pname0, prof in bt.PROFILES:
+              for extra in getattr(bt, "EXTRA_TESTS", [()]):
+                pname = (pname0 + " +bleed-sup") if extra else pname0
                 r = bt.wallet_test(data, sigs, (bt.DAILY_LOSS_TESTS or [0])[0], None,
-                                   (bt.RUNNER_TESTS or [True])[-1], (bt.BLEED_TESTS or [True])[-1], real, prof)
+                                   (bt.RUNNER_TESTS or [True])[-1], (bt.BLEED_TESTS or [True])[-1], real, prof, extra)
                 rows.append((real, pname, r))
         days = sum((d5["t"].iloc[-1] - d5["t"].iloc[0]) / 86400 for _, d5, _, _ in data) / len(data)
         lines = [f"🧪 <b>BACKTEST</b> · {len(data)} coins · ~{days:.1f} days · setups: {', '.join(bt.WALLET_SETUPS)}"]
@@ -711,6 +715,11 @@ def main():
             signals = [x for x in signals if x[0] is not p]
             row["bleed"] = bl
             if len(signals) < before: print(f"BLEED FILTER skipped {p['baseToken']['symbol']}: {bl}")
+            if BLEED_SUPPORT_BUY and res.get("5m") and res["5m"]["oversold"]:
+                z = zone if zone is not None else find_support([dfs[tf] for tf in SUPPORT_TFS], price)
+                if z and z.get("below"):                   # on support, and another support below it
+                    signals.append((p, [f"bleed dip on support ({bl})"], z))
+                    row["bleed"] = bl + " BUY-SUPPORT"
         if any(x[0] is p for x in signals):                # chart fingerprint for the "learn from losses" filter
             fp = fingerprint(p, dfs, price)
             signals = [(x[0], x[1], x[2] if len(x) > 2 else None, fp) if x[0] is p else x for x in signals]
