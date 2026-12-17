@@ -90,15 +90,51 @@ def check_commands(wait=0):
             else:
                 try: scanner.manual_close(parts[1])
                 except Exception as e: scanner.tg_send(f"Error closing: {e}")
+        elif txt.startswith("/update"):
+            threading.Thread(target=self_update, daemon=True).start()
+        elif txt.startswith("/restart"):
+            scanner.tg_send("🔄 Restarting the bot (back in about 30 sec)..."); time.sleep(2); os._exit(3)
         elif txt.startswith("/help") or txt == "/start":
             scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
                             "/setups - buy setups and rules in use now\n"
+                            "/settings - see settings · /set NAME VALUE - change one (e.g. /set reserve 3)\n"
+                            "/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
         elif txt.startswith("/"):                  # newer commands live in scanner.py (no run_pc.py update needed)
             try:
                 reply = scanner.handle_command(txt) if hasattr(scanner, "handle_command") else None
                 if reply: scanner.tg_send(reply)
             except Exception as e: scanner.tg_send(f"Error: {e}")
+
+GITHUB_RAW = "https://raw.githubusercontent.com/jykc16/Memecoin_scanner/main/"
+UPDATE_FILES = ["scanner.py", "paper.py", "backtest.py", "run_pc.py"]
+
+def self_update():
+    """/update: download the newest bot files from GitHub, keep a backup, then restart.
+    Your token (telegram.txt), trades (paper_trades.json) and /set changes (settings.json) are never touched."""
+    try:
+        scanner.tg_send("⬇️ Downloading the newest bot files from GitHub...")
+        new, changed = {}, []
+        for f in UPDATE_FILES:
+            if f == "run_pc.py" and not os.path.exists("telegram.txt"): continue   # token still only in run_pc.py
+            r = requests.get(GITHUB_RAW + f, params={"t": int(time.time())}, timeout=30)
+            if r.status_code != 200: raise RuntimeError(f"{f}: GitHub said {r.status_code}")
+            txt = r.text
+            compile(txt, f, "exec")                   # refuse a broken file
+            old = open(f, encoding="utf-8").read() if os.path.exists(f) else ""
+            if txt.replace("\r\n", "\n") != old.replace("\r\n", "\n"): new[f] = txt; changed.append(f)
+        if not changed:
+            scanner.tg_send("✅ Already up to date. Nothing changed."); return
+        os.makedirs("backup", exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M")
+        for f, txt in new.items():
+            if os.path.exists(f): os.replace(f, os.path.join("backup", f"{stamp}-{f}"))
+            open(f, "w", encoding="utf-8", newline="\n").write(txt)
+        scanner.tg_send("✅ Updated: " + ", ".join(changed) + "\nOld files saved in the backup folder.\n"
+                        "🔄 Restarting (back in about 30 sec)...")
+        time.sleep(2); os._exit(3)
+    except Exception as e:
+        scanner.tg_send(f"❌ Update failed, nothing was changed: {e}")
 
 def daily_summary():
     if not PAPER_TRADING or DAILY_SUMMARY_HOUR is None: return
@@ -124,6 +160,8 @@ try:                        # show /pnl in the bot's menu button
                                      {"command": "history", "description": "Coins holding now + last trades"},
                                      {"command": "setups", "description": "Buy setups and rules in use now"},
                                      {"command": "backtest", "description": "Run the backtest (/backtest fresh = new data)"},
+                                     {"command": "settings", "description": "See settings (/set NAME VALUE to change)"},
+                                     {"command": "update", "description": "Get the newest bot from GitHub + restart"},
                                      {"command": "learned", "description": "Chart patterns learned from stop losses"},
                                      {"command": "closeall", "description": "Sell every open paper coin now"},
                                      {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})

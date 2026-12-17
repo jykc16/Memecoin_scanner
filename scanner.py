@@ -572,8 +572,89 @@ def _run_backtest_job():
     finally:
         _bt_running["on"] = False
 
+# ---------- /set: change settings from Telegram (saved in settings.json, kept after restarts) ----------
+SETTINGS_FILE = "settings.json"
+SET_NUM = {   # name: (module, variable, what it is)
+    "reserve":  ("paper", "RESERVE_SOL",      "SOL kept for adds only"),
+    "tp":       ("paper", "TP_MIN_PCT",       "take profit %"),
+    "entry":    ("paper", "ENTRY_SOL",        "first buy SOL"),
+    "add":      ("paper", "ADD_SOL",          "each add SOL"),
+    "maxcoins": ("paper", "MAX_OPEN",         "max coins at once"),
+    "maxadds":  ("paper", "MAX_ADDS",         "max adds per coin"),
+    "step":     ("paper", "DCA_STEP_PCT",     "add after every -X%"),
+    "cut":      ("paper", "STOP_LOSS_SOL",    "cut a coin at -X SOL (0 = off)"),
+    "target":   ("paper", "DAILY_TARGET_SOL", "daily profit target SOL"),
+    "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
+    "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
+}
+SET_SWITCH = {  # name: (variable, setup)
+    "sudden":  ("SUDDEN_DROP",          "Sudden drop"),
+    "dip":     ("DIP_BUY",              "1h dip"),
+    "pump":    ("PUMP_PULLBACK",        "Pump pullback"),
+    "trend":   ("TREND_PULLBACK",       "Trend pullback"),
+    "support": ("SUPPORT_OVERSOLD_BUY", "Support + oversold"),
+}
+
+def _mod(name):
+    import sys, paper
+    return paper if name == "paper" else sys.modules[__name__]
+
+def _load_settings():
+    try: return json.load(open(SETTINGS_FILE, encoding="utf-8"))
+    except Exception: return {}
+
+def apply_settings():
+    for k, v in _load_settings().items():
+        try:
+            if k in SET_NUM: m, var, _ = SET_NUM[k]; setattr(_mod(m), var, v)
+            elif k in SET_SWITCH: globals()[SET_SWITCH[k][0]] = bool(v)
+        except Exception as e: print("Setting", k, "not applied:", e)
+
+def settings_text():
+    lines = ["⚙️ Settings now (change with /set NAME VALUE)"]
+    saved = _load_settings()
+    for k, (m, var, what) in SET_NUM.items():
+        lines.append(f"{k} = {getattr(_mod(m), var, '?'):g} · {what}" + (" ✏️" if k in saved else ""))
+    for k, (var, what) in SET_SWITCH.items():
+        lines.append(f"{k} = {'on' if globals().get(var) else 'off'} · {what} setup" + (" ✏️" if k in saved else ""))
+    lines.append("✏️ = changed by /set · /set reset = back to file defaults")
+    return "\n".join(lines)
+
+def set_command(txt):
+    p = txt.split()
+    if len(p) == 2 and p[1] == "reset":
+        if os.path.exists(SETTINGS_FILE): os.remove(SETTINGS_FILE)
+        return "♻️ /set changes removed. Restarting to load the defaults..." , True
+    if len(p) != 3:
+        return "Use /set NAME VALUE, e.g. /set reserve 3 or /set sudden off\n\n" + settings_text(), False
+    k, v = p[1], p[2]
+    saved = _load_settings()
+    if k in SET_NUM:
+        try: val = float(v)
+        except ValueError: return f"'{v}' is not a number.", False
+        if val < 0 or (k in ("entry", "add", "maxcoins") and val <= 0): return "Value is too low.", False
+        if k in ("maxcoins", "maxadds"): val = int(val)
+        if k == "reserve" and val > 10: return "Reserve can't be more than the 10 SOL wallet.", False
+        m, var, what = SET_NUM[k]; setattr(_mod(m), var, val); saved[k] = val
+        msg = f"✅ {k} = {val:g} ({what})"
+    elif k in SET_SWITCH:
+        if v not in ("on", "off"): return f"Use /set {k} on or /set {k} off", False
+        var, what = SET_SWITCH[k]; globals()[var] = (v == "on"); saved[k] = (v == "on")
+        msg = f"✅ {what} setup {v.upper()}"
+    else:
+        return f"Unknown setting '{k}'.\n\n" + settings_text(), False
+    json.dump(saved, open(SETTINGS_FILE, "w", encoding="utf-8"), indent=1)
+    return msg + "\nActive now and kept after restarts.", False
+
 def handle_command(txt):
     """Telegram commands handled here, so new ones only need scanner.py."""
+    if txt.startswith("/settings"):
+        return settings_text()
+    if txt.startswith("/set ") or txt == "/set":
+        msg, restart = set_command(txt)
+        if restart:
+            tg_send(msg); import time as _t; _t.sleep(2); os._exit(3)
+        return msg
     if txt.startswith("/setups") or txt.startswith("/setup"):
         return setups_text()
     if txt.startswith("/backtest"):
@@ -749,3 +830,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+try: apply_settings()          # /set changes saved earlier
+except Exception as _e: print('settings.json not applied:', _e)
