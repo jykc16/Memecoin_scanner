@@ -48,19 +48,17 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # CUT_PCT  = cut if price falls X% below the FIRST buy (0 = off) · SL_SOL = cut at -X SOL (0 = off)
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
-    # CURRENT bot: TP +5%, sudden pump rides with a 3% trail, cut -2 SOL.
-    # 24h = skip coins up more than X% in 24h. swing = skip if (highest / lowest price) in the last
-    # 15m / 1h / 6h is more than X% (pumped up then pulled back, or dumped, very fast).
-    ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}}),
-    ("no pump mode (TP +5% only)",  {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
-    ("skip 24h over +100%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 100}),
-    ("skip 24h over +150%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 150}),
-    ("skip 24h over +200%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 200}),
-    ("skip 6h swing over 80%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
-    ("skip 1h swing over 30%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW1h": 30}),
-    ("skip 1h swing over 20%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW1h": 20}),
-    ("skip 15m swing over 15%",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW15": 15}),
+    # CURRENT bot: TP +5%, pump trail 3%, cut -2 SOL, skip 6h swing over 80%, break-even exit after 12h.
+    # Holding-time tests: after X hours accept a small loss, or sell whatever the price.
+    ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
+    ("after 24h accept -5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 5}),
+    ("after 24h accept -10%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 10}),
+    ("after 12h accept -5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 12, "LATE_LOSS": 5}),
+    ("sell anyway after 24h",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "MAX_HOLD_H": 24}),
+    ("sell anyway after 36h",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "MAX_HOLD_H": 36}),
+    ("24h -5%, sell anyway 48h",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 5, "MAX_HOLD_H": 48}),
 ]
+
 
 
 
@@ -433,6 +431,10 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                     if pos["peak"] >= R["TP_MIN"] and 0 < g_c <= pos["peak"] - R["TRAIL"]: fill, kind = c, "TP"
                     elif R.get("TIME_EXIT_H") and t - pos["t0"] >= R["TIME_EXIT_H"] * 3600 and g_c >= 0:
                         fill, kind = c, "TIME"                  # held too long: sell at break-even or better
+                    elif R.get("LATE_H") and t - pos["t0"] >= R["LATE_H"] * 3600 and g_c >= -R["LATE_LOSS"]:
+                        fill, kind = c, "TIME"                  # held very long: accept a small loss to free the SOL
+                    elif R.get("MAX_HOLD_H") and t - pos["t0"] >= R["MAX_HOLD_H"] * 3600:
+                        fill, kind = c, "TIME"                  # hard limit: sell whatever the price
             if kind:
                 val = pos["tokens"] * fill
                 out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"]; cash += out
