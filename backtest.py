@@ -49,13 +49,18 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
     # CURRENT bot: TP +5%, sudden pump rides with a 3% trail, cut -2 SOL.
-    # MAX_24H tests: skip buying coins that are already up more than X% in the last 24h.
+    # 24h = skip coins up more than X% in 24h. swing = skip if (highest / lowest price) in the last
+    # 15m / 1h / 6h is more than X% (pumped up then pulled back, or dumped, very fast).
     ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}}),
-    ("skip if 24h over +100%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 100}),
-    ("skip if 24h over +150%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 150}),
-    ("skip if 24h over +200%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 200}),
-    ("skip if 24h over +300%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 300}),
+    ("skip 24h over +100%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 100}),
+    ("skip 24h over +150%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 150}),
+    ("skip 24h over +200%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 200}),
+    ("skip 6h swing over 80%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
+    ("skip 1h swing over 30%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW1h": 30}),
+    ("skip 1h swing over 20%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW1h": 20}),
+    ("skip 15m swing over 15%",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW15": 15}),
 ]
+
 
 
 
@@ -156,6 +161,9 @@ def signals(d5, d15, d1h):
         if len(a15) < 25: continue
         price = d5["c"].iloc[i]
         if len(a1h) >= 24: out.setdefault("_ch24", {})[i] = (price / a1h["c"].iloc[-24] - 1) * 100
+        for nm, n in (("_sw15", 3), ("_sw1h", 12), ("_sw6h", 72)):    # swing = highest / lowest in the window
+            w = d5.iloc[max(0, i - n + 1):i + 1]
+            out.setdefault(nm, {})[i] = (w["h"].max() / w["l"].min() - 1) * 100
         cache = {}
         def zone():
             if "z" not in cache: cache["z"] = s.find_support([a15, a1h], price)
@@ -341,12 +349,14 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
         if R.get("MIN_LIQ") and (LIQS.get(data[ci][0]) or 0) < R["MIN_LIQ"]: continue
         bad = sig.get("_bleed", set()) if bleed else set()
         os15 = sig.get("_os15", set()); ch24 = sig.get("_ch24", {})
+        sw = {k: sig.get("_sw" + k, {}) for k in ("15", "1h", "6h")}
         tt = data[ci][1]["t"].values
         for x in list(setups or WALLET_SETUPS) + list(extra):
             for ri in sig.get(x, []):
                 if ri in bad and x != "BLEED_SUPPORT": continue
                 if R.get("NEED_15M") and ri not in os15: continue
                 if R.get("MAX_24H") and ch24.get(ri, 0) > R["MAX_24H"]: continue   # already pumped too much
+                if any(R.get("MAX_SW" + k) and sw[k].get(ri, 0) > R["MAX_SW" + k] for k in sw): continue   # wild swing
                 if dumps is not None:
                     close = int(tt[ri]) + 300
                     if (close - close % 900) in dumps: continue     # last closed 15m candle shows SOL dumping
