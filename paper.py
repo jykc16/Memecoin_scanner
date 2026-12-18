@@ -30,14 +30,15 @@ SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-even (backtest: best realistic result)
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
-# Sudden pump: if a held coin jumps fast, don't sell at +10%, let it run to +30%..+200%
-RUNNER         = False   # OFF: backtest showed plain +5% TP beats pump mode (+2.44 vs +0.12 SOL)
-RUNNER_JUMP    = 8      # "sudden" = price up 8%+ within the last ~5 minutes...
-RUNNER_START   = 10     # ...while already at +10% or more
-RUNNER_MAX     = 0      # 0 = no upper limit (exit only by the trailing giveback below)
-RUNNER_TARGET  = 30     # aim for at least +30%; below that, protect profit at +8%
-RUNNER_FLOOR   = 8      # if it falls back to +8% before reaching +30%, sell
-RUNNER_GIVEBACK = 25    # above +30%: sell if it gives back 25% of the peak gain (e.g. peak +80% -> sell at +60%)
+# Sudden pump: normal coins sell at +5%. If a coin JUMPS fast through +5%, hold it and sell near the peak.
+RUNNER         = True
+RUNNER_JUMP    = 6      # "sudden" = price up 6%+ within the last ~5 minutes...
+RUNNER_START   = 5      # ...when it reaches the +5% take-profit
+RUNNER_MAX     = 0      # 0 = no upper limit
+RUNNER_TRAIL   = 3      # sell when price drops 3% from its peak (checked every second)...
+RUNNER_FLOOR   = 5      # ...but never below +5%
+RUNNER_TARGET  = 30     # (only used when RUNNER_TRAIL = 0: old rules)
+RUNNER_GIVEBACK = 25    # (only used when RUNNER_TRAIL = 0: old rules)
 RESERVE_SOL   = 3.0     # new coins never use this last 3 SOL; it is kept for averaging down
 MIN_OS_TFS    = 1       # how many timeframes must be oversold to buy (1 = any of 5m/15m/1h)
 FEE_PCT       = 0.3     # DEX fee per buy and per sell (Raydium / PumpSwap pools are about 0.25%)
@@ -290,12 +291,13 @@ def _update(signals, prices, send, link, active=None):
         if (RUNNER and not pos.get("runner") and gain >= RUNNER_START
                 and price / min(x[1] for x in hist) - 1 >= RUNNER_JUMP / 100):
             pos["runner"] = True; pos["rpeak"] = gain
-            send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · letting it run "
-                 f"(target +{RUNNER_TARGET}%+, " + (f"max +{RUNNER_MAX}%" if RUNNER_MAX else "no limit") + ")\n" + link(pair, tok))
+            send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · holding for the peak "
+                 f"(sell {RUNNER_TRAIL:g}% below the top, never under +{RUNNER_FLOOR:g}%)\n" + link(pair, tok))
         if RUNNER and pos.get("runner"):
             pos["rpeak"] = max(pos.get("rpeak", gain), gain)
             rp = pos["rpeak"]
-            floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
+            if RUNNER_TRAIL: floor = max(RUNNER_FLOOR, rp - RUNNER_TRAIL)
+            else: floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
             if (RUNNER_MAX and gain >= RUNNER_MAX) or gain <= floor:
                 out = _sell_out(pos, price); pnl = out - pos["sol_in"]
                 st["cash"] += out

@@ -520,7 +520,7 @@ def setups_text():
              "<b>Trade rules</b>",
              f"Entry {P.ENTRY_SOL:g} SOL · add {P.ADD_SOL:g} SOL every -{P.DCA_STEP_PCT}% (max {P.MAX_ADDS})",
              ("TP +%g%%" % P.TP_MIN_PCT if P.TP_FIXED else f"TP +{P.TP_MIN_PCT}-{P.TP_MAX_PCT}%")
-             + (f" · 🚀 pump mode at +{P.RUNNER_START}% jump: " + (f"max +{P.RUNNER_MAX}%" if P.RUNNER_MAX else "no limit") if P.RUNNER else ""),
+             + (f" · 🚀 sudden pump (+{P.RUNNER_JUMP}% in 5 min): hold, sell {P.RUNNER_TRAIL}% below the peak" if P.RUNNER else ""),
              ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
               + (f"cut loss if MC under ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
               + f"no re-buy {P.SL_COOLDOWN_H}h after a cut"),
@@ -577,7 +577,9 @@ SETTINGS_FILE = "settings.json"
 SET_NUM = {   # name: (module, variable, what it is)
     "reserve":  ("paper", "RESERVE_SOL",      "SOL kept for adds only"),
     "tp":       ("paper", "TP_MIN_PCT",       "take profit % (minimum)"),
-    "tptrail":  ("paper", "TP_TRAIL_AFTER",   "after TP, hold and sell X% below the peak (0 = sell at TP)"),
+    "tptrail":  ("paper", "TP_TRAIL_AFTER",   "every coin: after TP, sell X% below the peak (0 = off)"),
+    "pumptrail":("paper", "RUNNER_TRAIL",     "sudden pump: sell X% below the peak"),
+    "pumpjump": ("paper", "RUNNER_JUMP",      "sudden pump = up X% within 5 min"),
     "entry":    ("paper", "ENTRY_SOL",        "first buy SOL"),
     "add":      ("paper", "ADD_SOL",          "each add SOL"),
     "maxcoins": ("paper", "MAX_OPEN",         "max coins at once"),
