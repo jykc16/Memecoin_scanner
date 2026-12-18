@@ -33,7 +33,7 @@ RULES = {
     "COOLDOWN_H": 12,    # no re-buy for 12h after a stop loss
 }
 # Sudden pump mode (same as paper.py): jump 8%+ in ~5 min while at +10% -> let it run (MAX 0 = no limit)
-RUNNER = {"JUMP": 8, "START": 10, "MAX": 0, "TARGET": 30, "FLOOR": 8, "GIVEBACK": 25}
+RUNNER = {"JUMP": 6, "START": 5, "MAX": 0, "TARGET": 30, "FLOOR": 5, "GIVEBACK": 25}   # same as the live bot
 SCALP_RULES = {"SIZE": 1.0, "TP": 4, "SL": 3, "MAX_MIN": 30}
 
 # ---- Full wallet test: replays the real bot (10 SOL wallet, 4 coins max, 6 SOL reserve,
@@ -48,15 +48,15 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # CUT_PCT  = cut if price falls X% below the FIRST buy (0 = off) · SL_SOL = cut at -X SOL (0 = off)
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
-    # Take-profit tests. CURRENT = sell at +5%. "min +5%, trail X%" = after +5% keep holding,
-    # sell when price drops X% from its peak, but never under +5%.
-    ("CURRENT: TP +5%, cut -2 SOL", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
-    ("T2) min +5%, trail 2%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 2}),
-    ("T3) min +5%, trail 3%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 3}),
-    ("T5) min +5%, trail 5%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 5}),
-    ("T8) min +5%, trail 8%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 8}),
-    ("OLD (pump mode, cut -1 SOL)", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
+    # CURRENT bot: TP +5%, sudden pump rides with a 3% trail, cut -2 SOL.
+    # MAX_24H tests: skip buying coins that are already up more than X% in the last 24h.
+    ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}}),
+    ("skip if 24h over +100%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 100}),
+    ("skip if 24h over +150%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 150}),
+    ("skip if 24h over +200%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 200}),
+    ("skip if 24h over +300%",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 300}),
 ]
+
 
 
 
@@ -155,6 +155,7 @@ def signals(d5, d15, d1h):
         a15 = d15.iloc[max(0, n15 - 100):n15]; a1h = d1h.iloc[max(0, n1h - 100):n1h]
         if len(a15) < 25: continue
         price = d5["c"].iloc[i]
+        if len(a1h) >= 24: out.setdefault("_ch24", {})[i] = (price / a1h["c"].iloc[-24] - 1) * 100
         cache = {}
         def zone():
             if "z" not in cache: cache["z"] = s.find_support([a15, a1h], price)
@@ -339,12 +340,13 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
     for ci, sig in enumerate(sigs):
         if R.get("MIN_LIQ") and (LIQS.get(data[ci][0]) or 0) < R["MIN_LIQ"]: continue
         bad = sig.get("_bleed", set()) if bleed else set()
-        os15 = sig.get("_os15", set())
+        os15 = sig.get("_os15", set()); ch24 = sig.get("_ch24", {})
         tt = data[ci][1]["t"].values
         for x in list(setups or WALLET_SETUPS) + list(extra):
             for ri in sig.get(x, []):
                 if ri in bad and x != "BLEED_SUPPORT": continue
                 if R.get("NEED_15M") and ri not in os15: continue
+                if R.get("MAX_24H") and ch24.get(ri, 0) > R["MAX_24H"]: continue   # already pumped too much
                 if dumps is not None:
                     close = int(tt[ri]) + 300
                     if (close - close % 900) in dumps: continue     # last closed 15m candle shows SOL dumping
