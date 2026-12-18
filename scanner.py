@@ -576,7 +576,8 @@ def _run_backtest_job():
 SETTINGS_FILE = "settings.json"
 SET_NUM = {   # name: (module, variable, what it is)
     "reserve":  ("paper", "RESERVE_SOL",      "SOL kept for adds only"),
-    "tp":       ("paper", "TP_MIN_PCT",       "take profit %"),
+    "tp":       ("paper", "TP_MIN_PCT",       "take profit % (minimum)"),
+    "tptrail":  ("paper", "TP_TRAIL_AFTER",   "after TP, hold and sell X% below the peak (0 = sell at TP)"),
     "entry":    ("paper", "ENTRY_SOL",        "first buy SOL"),
     "add":      ("paper", "ADD_SOL",          "each add SOL"),
     "maxcoins": ("paper", "MAX_OPEN",         "max coins at once"),

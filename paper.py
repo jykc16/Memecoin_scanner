@@ -13,6 +13,7 @@ DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
 MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
 TP_FIXED      = True    # True = sell as soon as the coin is +TP_MIN_PCT (sudden pumps of +10% go to pump mode)
 TP_MIN_PCT    = 5       # fixed take-profit: +5% over average price
+TP_TRAIL_AFTER = 0      # 0 = sell at +5%. e.g. 3 = after +5%, hold and sell 3% below the peak (never under +5%)
 TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+10%)
 TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
 MAX_OPEN      = 5       # max coins held at the same time
@@ -325,7 +326,14 @@ def _update(signals, prices, send, link, active=None):
                      f"{gain:+.1f}% · {mins:.0f} min\nP&L {pnl:+.3f} SOL\n{link(pair, tok)}\n{_summary(st)}")
             continue
         # sell at +TP_MAX, or after reaching +TP_MIN when price pulls back TP_TRAIL from its peak (still in profit)
-        if TP_FIXED:
+        if TP_FIXED and TP_TRAIL_AFTER:                    # min +TP_MIN_PCT, then ride the pump
+            if pos.get("tpk") is not None or gain >= TP_MIN_PCT:
+                if pos.get("tpk") is None:
+                    send(f"📈 <b>PAPER</b> {html.escape(pos['sym'])} hit +{gain:.1f}% · holding for more "
+                         f"(sell {TP_TRAIL_AFTER:g}% below the peak, never under +{TP_MIN_PCT:g}%)\n{link(pair, tok)}")
+                pos["tpk"] = max(pos.get("tpk") or gain, gain)
+            sell = pos.get("tpk") is not None and gain <= max(TP_MIN_PCT, pos["tpk"] - TP_TRAIL_AFTER)
+        elif TP_FIXED:
             sell = gain >= TP_MIN_PCT
         else:
             sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)

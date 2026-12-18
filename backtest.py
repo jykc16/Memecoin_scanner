@@ -48,22 +48,16 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # CUT_PCT  = cut if price falls X% below the FIRST buy (0 = off) · SL_SOL = cut at -X SOL (0 = off)
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
-    # Pump-mode exit tests (pump mode starts when a coin jumps 8%+ fast while at +10% or more)
-    # CURRENT = protect +8% until +30%, then sell if it gives back 25% of the peak gain
-    ("NEW: TP +5%, cut -2 SOL",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
+    # Take-profit tests. CURRENT = sell at +5%. "min +5%, trail X%" = after +5% keep holding,
+    # sell when price drops X% from its peak, but never under +5%.
+    ("CURRENT: TP +5%, cut -2 SOL", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
+    ("T2) min +5%, trail 2%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 2}),
+    ("T3) min +5%, trail 3%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 3}),
+    ("T5) min +5%, trail 5%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 5}),
+    ("T8) min +5%, trail 8%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}, "TP_TRAIL_AFTER": 8}),
     ("OLD (pump mode, cut -1 SOL)", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    # Cut-loss tests (all with 5 adds max = up to 6 SOL in one coin)
-    ("S2) cut at -2 SOL",           {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("S3) cut at -3 SOL",           {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 3.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("S4) NO cut, 5 adds max",      {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 0,   "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("S5) cut 50% below 1st buy",   {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 50, "SL_SOL": 0,  "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("A) trail 3% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3}}),
-    ("B) trail 5% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 5}}),
-    ("C) trail 8% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 8}}),
-    ("D) half at +10%, rest same",  {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"HALF": True}}),
-    ("E) half at +10%, trail 5%",   {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"HALF": True, "TRAIL": 5}}),
-    ("F) no pump mode (TP +5%)",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
 ]
+
 
 
 
@@ -410,7 +404,13 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             if lvl and l <= lvl: fill, kind = min(o, lvl), "SL"
             else:
                 g_hi = (h * (1 - fee) / avg - 1) * 100
-                if R.get("TP_FIXED") and g_hi >= R["TP_MIN"]: fill, kind = avg * (1 + R["TP_MIN"] / 100) / (1 - fee), "TP"
+                tr = R.get("TP_TRAIL_AFTER")
+                if R.get("TP_FIXED") and tr and (pos.get("tpk") is not None or g_hi >= R["TP_MIN"]):
+                    new = pos.get("tpk") is None             # +TP_MIN reached: let it run, sell TR% below the peak
+                    pos["tpk"] = max(pos.get("tpk") or g_hi, g_hi)
+                    floor = max(R["TP_MIN"], pos["tpk"] - tr)
+                    if gp(l) <= floor: fill, kind = (px_at(floor) if new else min(o, px_at(floor))), "TP"
+                elif R.get("TP_FIXED") and g_hi >= R["TP_MIN"]: fill, kind = avg * (1 + R["TP_MIN"] / 100) / (1 - fee), "TP"
                 elif g_hi >= R["TP_MAX"]: fill, kind = avg * (1 + R["TP_MAX"] / 100) / (1 - fee), "TP"
                 else:
                     pos["peak"] = max(pos["peak"], g_hi)
