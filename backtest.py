@@ -52,6 +52,7 @@ PROFILES = [
     # 24h = skip coins up more than X% in 24h. swing = skip if (highest / lowest price) in the last
     # 15m / 1h / 6h is more than X% (pumped up then pulled back, or dumped, very fast).
     ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}}),
+    ("no pump mode (TP +5% only)",  {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
     ("skip 24h over +100%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 100}),
     ("skip 24h over +150%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 150}),
     ("skip 24h over +200%",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_24H": 200}),
@@ -387,7 +388,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             prev_l = data[ci][1]["l"].iloc[ri - 1] if ri > 0 else l
             PM = R.get("PUMP", {})                       # pump-mode exit variant from the profile
             if runner and not PM.get("OFF") and not pos.get("runner") and gp(h) >= RUNNER["START"] and h / min(l, prev_l) - 1 >= RUNNER["JUMP"] / 100:
-                pos["runner"] = True; pos["rpeak"] = gp(h)
+                pos["runner"] = True; pos["rpeak"] = gp(h); pos["rnew"] = True
                 if PM.get("HALF"):                       # sell half right away at +START%
                     half = pos["tokens"] / 2; px = px_at(RUNNER["START"]); val = half * px
                     out = val * (1 - cost(ci, val)) * (1 - fee); cash += out
@@ -401,7 +402,9 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 else:
                     floor = RUNNER["FLOOR"] if rp < RUNNER["TARGET"] else max(RUNNER["FLOOR"], rp * (1 - RUNNER["GIVEBACK"] / 100))
                 if RUNNER["MAX"] and gp(h) >= RUNNER["MAX"]: fill, kind = px_at(RUNNER["MAX"]), "PUMP"
-                elif gp(l) <= floor: fill, kind = min(o, px_at(floor)), "PUMP"
+                elif gp(l) <= floor:      # on the candle pump mode started, the open was before the pump: sell at the floor
+                    fill, kind = (px_at(floor) if pos.get("rnew") else min(o, px_at(floor))), "PUMP"
+                pos["rnew"] = False
                 if kind:
                     val = pos["tokens"] * fill
                     out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"] + pos.get("part", 0); cash += out
