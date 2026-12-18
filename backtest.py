@@ -49,15 +49,15 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
     # CURRENT bot: TP +5%, pump trail 3%, cut -2 SOL, skip 6h swing over 80%, break-even exit after 12h.
-    # Holding-time tests: after X hours accept a small loss, or sell whatever the price.
+    # Scale-out tests: after an add, if price bounces X% above that add's price, sell that 1 SOL back
+    # (less SOL left in the coin if it drops again). The bot can add again if it falls again.
     ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
-    ("after 24h accept -5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 5}),
-    ("after 24h accept -10%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 10}),
-    ("after 12h accept -5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 12, "LATE_LOSS": 5}),
-    ("sell anyway after 24h",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "MAX_HOLD_H": 24}),
-    ("sell anyway after 36h",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "MAX_HOLD_H": 36}),
-    ("24h -5%, sell anyway 48h",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "LATE_H": 24, "LATE_LOSS": 5, "MAX_HOLD_H": 48}),
+    ("sell back add at +10%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10}),
+    ("sell back add at +7%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 7}),
+    ("sell back add at +5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5}),
+    ("sell back add at +15%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 15}),
 ]
+
 
 
 
@@ -376,10 +376,20 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             o, h, l, c = (d5[x].iloc[ri] for x in ("o", "h", "l", "c"))
             pos["now"] = c
             while pos["adds"] < R["MAX_ADDS"] and l <= pos["last"] * (1 - R["STEP_PCT"] / 100) and cash >= R["ADD_SOL"]:
+                pos.setdefault("lots", []).append((pos["last"], t))   # level the add was made from
                 pos["last"] *= 1 - R["STEP_PCT"] / 100
-                pos["tokens"] += R["ADD_SOL"] * (1 - fee) / (pos["last"] * (1 + cost(ci, R["ADD_SOL"])))
+                tk = R["ADD_SOL"] * (1 - fee) / (pos["last"] * (1 + cost(ci, R["ADD_SOL"])))
+                pos["tokens"] += tk; pos["lots"][-1] = (pos["last"], t, tk, pos["lots"][-1][0])
                 pos["sol_in"] += R["ADD_SOL"]
                 pos["adds"] += 1; cash -= R["ADD_SOL"]
+            up = R.get("SCALE_OUT")                  # sell back the last add when price is UP% above where it was bought
+            while up and pos.get("lots") and pos["lots"][-1][1] < t and h >= pos["lots"][-1][0] * (1 + up / 100):
+                lp, lt, tk, prev = pos["lots"].pop()
+                px = lp * (1 + up / 100); val = tk * px
+                out = val * (1 - cost(ci, val)) * (1 - fee); cash += out
+                pos["part"] = pos.get("part", 0) + out - R["ADD_SOL"]
+                pos["tokens"] -= tk; pos["sol_in"] -= R["ADD_SOL"]; pos["adds"] -= 1
+                pos["last"] = prev; pos["scaled"] = pos.get("scaled", 0) + 1
             avg = pos["sol_in"] / pos["tokens"]; fill = kind = None
             gp = lambda p: (p * (1 - fee) / avg - 1) * 100
             px_at = lambda g: avg * (1 + g / 100) / (1 - fee)
@@ -437,7 +447,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                         fill, kind = c, "TIME"                  # hard limit: sell whatever the price
             if kind:
                 val = pos["tokens"] * fill
-                out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"]; cash += out
+                out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"] + pos.get("part", 0); cash += out
                 closed.append({"pnl": pnl, "exit": kind, "setup": pos["setup"], "day": d})
                 day_pnl[d] = day_pnl.get(d, 0) + pnl
                 if kind == "SL": block[ci] = t + R["COOLDOWN_H"] * 3600
