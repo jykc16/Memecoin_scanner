@@ -48,17 +48,17 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # CUT_PCT  = cut if price falls X% below the FIRST buy (0 = off) · SL_SOL = cut at -X SOL (0 = off)
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
 PROFILES = [
-    # Win-rate tests. NEED_15M = 5m AND 15m Stochastic oversold · STEP_PCT 15 = add every -15%
-    # SOL_DROP = skip new buys when SOL fell more than X% in the last hour · MIN_LIQ = skip pools under $X
-    ("CURRENT bot",                {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("1) 5m+15m oversold",         {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "NEED_15M": True}),
-    ("2) add every -15%",          {"MAX_ADDS": 5, "STEP_PCT": 15, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
-    ("3) skip if SOL -1.5% in 1h", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "SOL_DROP": 1.5}),
-    ("4) liquidity 30K+",          {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "MIN_LIQ": 30000}),
-    ("2+3 together",               {"MAX_ADDS": 5, "STEP_PCT": 15, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "SOL_DROP": 1.5}),
-    ("all 4 together",             {"MAX_ADDS": 5, "STEP_PCT": 15, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
-                                    "NEED_15M": True, "SOL_DROP": 1.5, "MIN_LIQ": 30000}),
+    # Pump-mode exit tests (pump mode starts when a coin jumps 8%+ fast while at +10% or more)
+    # CURRENT = protect +8% until +30%, then sell if it gives back 25% of the peak gain
+    ("CURRENT pump exit",           {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
+    ("A) trail 3% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3}}),
+    ("B) trail 5% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 5}}),
+    ("C) trail 8% from peak",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 8}}),
+    ("D) half at +10%, rest same",  {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"HALF": True}}),
+    ("E) half at +10%, trail 5%",   {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"HALF": True, "TRAIL": 5}}),
+    ("F) no pump mode (TP +5%)",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
 ]
+
 
 
 
@@ -373,16 +373,26 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             gp = lambda p: (p * (1 - fee) / avg - 1) * 100
             px_at = lambda g: avg * (1 + g / 100) / (1 - fee)
             prev_l = data[ci][1]["l"].iloc[ri - 1] if ri > 0 else l
-            if runner and not pos.get("runner") and gp(h) >= RUNNER["START"] and h / min(l, prev_l) - 1 >= RUNNER["JUMP"] / 100:
+            PM = R.get("PUMP", {})                       # pump-mode exit variant from the profile
+            if runner and not PM.get("OFF") and not pos.get("runner") and gp(h) >= RUNNER["START"] and h / min(l, prev_l) - 1 >= RUNNER["JUMP"] / 100:
                 pos["runner"] = True; pos["rpeak"] = gp(h)
+                if PM.get("HALF"):                       # sell half right away at +START%
+                    half = pos["tokens"] / 2; px = px_at(RUNNER["START"]); val = half * px
+                    out = val * (1 - cost(ci, val)) * (1 - fee); cash += out
+                    pos["part"] = pos.get("part", 0) + out - pos["sol_in"] / 2
+                    pos["tokens"] -= half; pos["sol_in"] /= 2
+                    avg = pos["sol_in"] / pos["tokens"]
             if pos.get("runner"):
                 pos["rpeak"] = max(pos["rpeak"], gp(h)); rp = pos["rpeak"]
-                floor = RUNNER["FLOOR"] if rp < RUNNER["TARGET"] else max(RUNNER["FLOOR"], rp * (1 - RUNNER["GIVEBACK"] / 100))
+                if PM.get("TRAIL"):                      # sell when it falls TRAIL% (of price) from the peak
+                    floor = max(PM.get("FLOOR", 3), rp - PM["TRAIL"])
+                else:
+                    floor = RUNNER["FLOOR"] if rp < RUNNER["TARGET"] else max(RUNNER["FLOOR"], rp * (1 - RUNNER["GIVEBACK"] / 100))
                 if RUNNER["MAX"] and gp(h) >= RUNNER["MAX"]: fill, kind = px_at(RUNNER["MAX"]), "PUMP"
                 elif gp(l) <= floor: fill, kind = min(o, px_at(floor)), "PUMP"
                 if kind:
                     val = pos["tokens"] * fill
-                    out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"]; cash += out
+                    out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"] + pos.get("part", 0); cash += out
                     closed.append({"pnl": pnl, "exit": kind, "setup": pos["setup"], "day": d})
                     day_pnl[d] = day_pnl.get(d, 0) + pnl; del open_[ci]
                 continue
