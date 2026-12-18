@@ -223,6 +223,16 @@ TP_PULL_MAX     = 50    # ...but not more than 50% below it (deeper = trend brok
 # Avoid "bleeding" charts (like Punch / LOOKSMAX): big spike, then a long slide with lower highs.
 # Blocks ALL buy setups on that coin.
 BLEED_FILTER    = True
+SWING_6H_MAX    = 80     # skip coins whose high/low in the last 6h differ by more than 80% (wild coins). 0 = off
+
+def swing_6h(dfs):
+    """(highest / lowest price in the last 6 hours - 1) in %, from 5m candles (or 15m)."""
+    for tf, n in (("5m", 72), ("15m", 24)):
+        d = dfs.get(tf)
+        if d is not None and len(d) >= n // 2:
+            w = d.iloc[-n:]; lo = float(w["l"].astype(float).min())
+            return (float(w["h"].astype(float).max()) / lo - 1) * 100 if lo > 0 else 0
+    return 0
 BLEED_SUPPORT_BUY = False  # OFF: backtest (0.3% fee, 12h exit) - same P&L, bigger drop, fewer trades. True = buy bleeding coins on support
 BLEED_MAX_DD    = 50    # price more than 50% below the highest high of the last 3 days
 BLEED_LOOKBACK_H = 72
@@ -514,6 +524,7 @@ def setups_text():
              f"{on(SCALP)} ⚡ Scalp",
              f"{on(BLEED_FILTER and BLEED_SUPPORT_BUY)} 🩸 Bleed dip on support: bleeding coin, 5m oversold, on support with support below", "",
              "<b>Filters</b>",
+             f"{on(SWING_6H_MAX)} 🎢 Skip wild coins: 6h high/low swing over {SWING_6H_MAX:g}%",
              f"{on(RUG_CHECK)} 🛡 Rug check · {on(BLEED_FILTER)} 🩸 Bleeding charts (over {BLEED_MAX_DD}% below 3d peak or 1h downtrend)",
              f"{on(P.LEARN)} 🧠 Learn from stop losses · ✅ Active coins (1h vol ≥ ${MIN_VOL_1H/1000:.0f}K, ≥{MIN_TXNS_1H} trades)",
              f"DexScreener: liq ≥ ${MIN_LIQ/1000:.0f}K · FDV ≥ ${MIN_FDV/1000:.0f}K · age ≥ {MIN_AGE_H}h · 24h vol ≥ ${MIN_VOL24/1000:.0f}K", "",
@@ -589,6 +600,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "target":   ("paper", "DAILY_TARGET_SOL", "daily profit target SOL"),
     "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
     "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
+    "swing6h":  ("scanner", "SWING_6H_MAX",   "skip coins with 6h swing over X% (0 = off)"),
 }
 SET_SWITCH = {  # name: (variable, setup)
     "sudden":  ("SUDDEN_DROP",          "Sudden drop"),
@@ -835,6 +847,11 @@ def main():
             row["backup"] = "yes" if backup else "LAST"
             if up and backup and SUPPORT_OVERSOLD_BUY:
                 signals.append((p, os_tfs, zone))       # paper BUY candidates
+        if SWING_6H_MAX and any(x[0] is p for x in signals):
+            sw = swing_6h(dfs)
+            if sw > SWING_6H_MAX:                          # wild coin: drop every buy signal for it
+                signals = [x for x in signals if x[0] is not p]
+                print(f"SWING FILTER skipped {p['baseToken']['symbol']}: 6h swing {sw:.0f}%")
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
             alert(build_msg(p, res, buy_ratio, os_tfs, zone))
