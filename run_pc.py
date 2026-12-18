@@ -8,7 +8,7 @@ TG_TOKEN   = "PASTE_YOUR_BOT_TOKEN_HERE"
 TG_CHAT_ID = "PASTE_YOUR_CHAT_ID_HERE"
 SETUP_ALERTS   = False      # False = Telegram shows only paper BUY / ADD / SELL
 PAPER_TRADING  = True       # fake trades with real prices (settings in paper.py)
-POSITION_CHECK_SEC = 15     # check open paper coins for TP / add / stop loss / pump exit every 15 seconds
+POSITION_CHECK_SEC = 3      # check open paper coins for TP / add / stop loss / pump exit every 3 seconds
 SCAN_EVERY_MIN = 5          # a new scan starts every 5 minutes (or right after the last one if it took longer)
 
 # Token can also live in telegram.txt (line 1 = token, line 2 = chat ID), so updating run_pc.py
