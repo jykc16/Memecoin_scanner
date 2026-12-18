@@ -50,7 +50,8 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 PROFILES = [
     # Pump-mode exit tests (pump mode starts when a coin jumps 8%+ fast while at +10% or more)
     # CURRENT = protect +8% until +30%, then sell if it gives back 25% of the peak gain
-    ("CURRENT (cut -1 SOL)",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
+    ("NEW: TP +5%, cut -2 SOL",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"OFF": True}}),
+    ("OLD (pump mode, cut -1 SOL)", {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 1.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
     # Cut-loss tests (all with 5 adds max = up to 6 SOL in one coin)
     ("S2) cut at -2 SOL",           {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),
     ("S3) cut at -3 SOL",           {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 3.0, "MC_CUT": 0, "TIME_EXIT_H": 12}),

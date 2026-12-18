@@ -17,7 +17,7 @@ TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+1
 TP_TRAIL_PCT  = 2       # (only used when TP_FIXED = False)
 MAX_OPEN      = 5       # max coins held at the same time
 START_BALANCE = 10.0    # fake SOL wallet to start with
-STOP_LOSS_SOL = 1.0     # cut a coin when its loss reaches 1 SOL (backtest profile F: steadiest)
+STOP_LOSS_SOL = 2.0     # cut a coin when its loss reaches 2 SOL (rug guard; -1 SOL cut averaged-down coins too early)
 MC_CUT_USD    = 0       # OFF: backtest showed the $100K market-cap cut causes extra losing cuts
 DAILY_TARGET_SOL = 2.0  # once today's closed profit reaches 2 SOL, no new coins until tomorrow (MY time)
 DAILY_LOSS_LIMIT_SOL = 0    # 0 = OFF (no daily loss limit)
@@ -30,7 +30,7 @@ TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-e
 SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 # Sudden pump: if a held coin jumps fast, don't sell at +10%, let it run to +30%..+200%
-RUNNER         = True
+RUNNER         = False   # OFF: backtest showed plain +5% TP beats pump mode (+2.44 vs +0.12 SOL)
 RUNNER_JUMP    = 8      # "sudden" = price up 8%+ within the last ~5 minutes...
 RUNNER_START   = 10     # ...while already at +10% or more
 RUNNER_MAX     = 0      # 0 = no upper limit (exit only by the trailing giveback below)
@@ -291,7 +291,7 @@ def _update(signals, prices, send, link, active=None):
             pos["runner"] = True; pos["rpeak"] = gain
             send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · letting it run "
                  f"(target +{RUNNER_TARGET}%+, " + (f"max +{RUNNER_MAX}%" if RUNNER_MAX else "no limit") + ")\n" + link(pair, tok))
-        if pos.get("runner"):
+        if RUNNER and pos.get("runner"):
             pos["rpeak"] = max(pos.get("rpeak", gain), gain)
             rp = pos["rpeak"]
             floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
