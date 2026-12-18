@@ -52,10 +52,12 @@ PROFILES = [
     # Scale-out tests: after an add, if price bounces X% above that add's price, sell that 1 SOL back
     # (less SOL left in the coin if it drops again). The bot can add again if it falls again.
     ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
-    ("sell back add at +10%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10}),
-    ("sell back add at +7%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 7}),
-    ("sell back add at +5%",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5}),
-    ("sell back add at +15%",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 15}),
+    ("+10%, keep 2 SOL in coin",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10, "KEEP_ADDS": 1}),
+    ("+5%, keep 2 SOL in coin",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5, "KEEP_ADDS": 1}),
+    ("+10%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10}),
+    ("+7%, down to 1 SOL entry",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 7}),
+    ("+5%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5}),
+    ("+15%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 15}),
 ]
 
 
@@ -383,7 +385,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 pos["sol_in"] += R["ADD_SOL"]
                 pos["adds"] += 1; cash -= R["ADD_SOL"]
             up = R.get("SCALE_OUT")                  # sell back the last add when price is UP% above where it was bought
-            while up and pos.get("lots") and pos["lots"][-1][1] < t and h >= pos["lots"][-1][0] * (1 + up / 100):
+            while up and len(pos.get("lots") or []) > R.get("KEEP_ADDS", 0) and pos["lots"][-1][1] < t and h >= pos["lots"][-1][0] * (1 + up / 100):
                 lp, lt, tk, prev = pos["lots"].pop()
                 px = lp * (1 + up / 100); val = tk * px
                 out = val * (1 - cost(ci, val)) * (1 - fee); cash += out
