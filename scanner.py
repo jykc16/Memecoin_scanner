@@ -689,7 +689,7 @@ def handle_command(txt):
                 else " - downloading 1-minute candles (about 15-20 min).") + "\nResults will be sent here.")
     if txt.startswith("/backtest"):
         if _bt_running["on"]: return "🧪 A backtest is already running, please wait."
-        import os, threading
+        import threading
         if not os.path.exists("backtest.py"): return "backtest.py is not in the scanner folder."
         fresh = "fresh" in txt
         if fresh and os.path.exists("bt_cache.pkl"): os.remove("bt_cache.pkl")
@@ -820,6 +820,14 @@ def main():
                         + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                 last_alert[tok + ":pump"] = time.time(); n_sent += 1
         row["setup"] = " ".join(x for x, y in (("SUDDEN", sd is not None), ("PUMP-PB", pb)) if y) or "-"
+        # ---- support + 5m oversold (must stay above the bleeding filter and fingerprint below) ----
+        if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
+            up = uptrend_1h(dfs["1h"], dfs["15m"]) if SUPPORT_NEEDS_UPTREND else True
+            backup = (zone or {}).get("below") is not None if SUPPORT_NEEDS_BACKUP else True
+            row["trend"] = "UP" if up else "down"
+            row["backup"] = "yes" if backup else "LAST"
+            if up and backup and SUPPORT_OVERSOLD_BUY:
+                signals.append((p, os_tfs, zone))       # paper BUY candidates
         bl = bleeding(dfs["15m"], dfs["1h"], price) if BLEED_FILTER else None
         if bl:                                             # bleeding chart: drop every buy signal for this coin
             before = len(signals)
@@ -840,13 +848,6 @@ def main():
                     for tf, a in res.items()})
         row["signal"] = ok
         table.append(row)
-        if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
-            up = uptrend_1h(dfs["1h"], dfs["15m"]) if SUPPORT_NEEDS_UPTREND else True
-            backup = (zone or {}).get("below") is not None if SUPPORT_NEEDS_BACKUP else True
-            row["trend"] = "UP" if up else "down"
-            row["backup"] = "yes" if backup else "LAST"
-            if up and backup and SUPPORT_OVERSOLD_BUY:
-                signals.append((p, os_tfs, zone))       # paper BUY candidates
         if SWING_6H_MAX and any(x[0] is p for x in signals):
             sw = swing_6h(dfs)
             if sw > SWING_6H_MAX:                          # wild coin: drop every buy signal for it

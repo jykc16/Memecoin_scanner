@@ -60,10 +60,10 @@ def _save(st):
     json.dump(st, open(STATE_FILE, "w"), indent=1)
     try:                                              # Excel-friendly history of closed trades
         with open("paper_history.csv", "w", encoding="utf-8-sig") as f:
-            f.write("Opened,Closed,Coin,Setup,Exit,SOL in,Adds,Gain %,P&L SOL,Hours held\n")
+            f.write("Opened,Closed,Coin,Setup,Exit,SOL in,Adds,Gain %,P&L SOL,Hours held,Planned %\n")
             for c in st["closed"]:
                 f.write(f"{_t(c['opened'])},{_t(c['closed'])},{c['sym']},{c.get('setup', '?')},{c.get('reason', 'TP')},{c['sol_in']:.2f},{c['adds']},"
-                        f"{c['gain_pct']:.2f},{c['pnl_sol']:.4f},{(c['closed']-c['opened'])/3600:.1f}\n")
+                        f"{c['gain_pct']:.2f},{c['pnl_sol']:.4f},{(c['closed']-c['opened'])/3600:.1f},{c.get('plan_pct', '')}\n")
     except Exception as e:
         print("CSV error:", e)
 
@@ -108,7 +108,8 @@ def history(n=15):
     for c in st["closed"][-n:][::-1]:
         icon = "✅" if c["pnl_sol"] > 0 else "🛑"
         lines.append(f"{icon} {html.escape(c['sym'])} · {_t(c['closed'])} · {c.get('reason', 'TP')} · "
-                     f"{c['sol_in']:.1f} SOL in · {c['pnl_sol']:+.3f} SOL ({c['gain_pct']:+.1f}%)")
+                     f"{c['sol_in']:.1f} SOL in · {c['pnl_sol']:+.3f} SOL ({c['gain_pct']:+.1f}%)"
+                     + (f" · planned {c['plan_pct']:+.1f}%" if "plan_pct" in c else ""))
     if not st["closed"]: lines.append("none yet")
     return "\n".join(lines)
 
@@ -308,11 +309,11 @@ def _update(signals, prices, send, link, active=None):
                 st["cash"] += out
                 st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
                                      "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "PUMP",
-                                     "setup": pos.get("setup", "?")})
+                                     "setup": pos.get("setup", "?"), "plan_pct": round(floor, 2), "peak_pct": round(rp, 2)})
                 _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
                 del st["open"][tok]
                 if pnl < 0: st.setdefault("sl_block", {})[tok] = now   # price gapped down: don't re-buy for 12h
-                send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {gain:+.1f}% (peak +{rp:.0f}%)\n"
+                send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {gain:+.1f}% (planned {floor:+.1f}%, peak +{rp:.0f}%)\n"
                      f"In {pos['sol_in']:.1f} SOL · P&L {pnl:+.3f} SOL · held {(now - pos['opened'])/3600:.1f}h\n"
                      f"{link(pair, tok)}\n{_summary(st)}")
             continue
