@@ -7,6 +7,7 @@
 # ============================================================================
 SETUPS = [
     "SUPPORT_UPTREND",   # Support + 5m oversold + uptrend (EMA21 > EMA50)
+    "SUPPORT_RETEST",    # pumped above an old high, pulled back to it (now support), 5m oversold. Cut if it breaks
     "SUPPORT_BACKUP",    # Support + 5m oversold + another support below (CURRENT bot)
     "SUPPORT_PLAIN",     # Support + 5m oversold, no extra filter (original)
     "PUMP_PULLBACK",     # Pumped +30% in 6h, pulled back 38-62% (CURRENT bot)
@@ -51,20 +52,18 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # PUMP: OFF = sell at +5% even in a sudden pump · GAP = pump exits filled X% worse than the rule (live ones slipped a lot)
 _BASE = {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
          "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "COOL_LOSS": True}
-PROFILES = [("CURRENT: cut 2, 5 adds", _BASE),
-            ("CURRENT, old re-buy rule", {**_BASE, "COOL_LOSS": False}),
-            ("CURRENT, pump mode off", {**_BASE, "PUMP": {"OFF": True}}),
-            ("CURRENT, pump exits 10% worse", {**_BASE, "PUMP": {"TRAIL": 3, "FLOOR": 5, "GAP": 10}})]
-PROFILES += [(f"cut {cut:g}, {adds} adds", {**_BASE, "SL_SOL": cut, "MAX_ADDS": adds})
-             for cut in (2.0, 1.0, 0.5, 0.3) for adds in (5, 2, 1, 0) if (cut, adds) != (2.0, 5)]
+# Support retest coins are also cut when a 5m candle closes ZONE_BREAK% under their support zone
+PROFILES = [("CURRENT, support break 3%", {**_BASE, "ZONE_BREAK": 3}),
+            ("CURRENT, support break 5%", {**_BASE, "ZONE_BREAK": 5})]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
 EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPORT",)]
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
-    ("all 5 setups", ["SUDDEN_DROP", "DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
-    # ("no Sudden drop", ["DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
+    ("1h dip + pump pullback", ["DIP_1H", "PUMP_PULLBACK"]),
+    ("+ support retest",       ["DIP_1H", "PUMP_PULLBACK", "SUPPORT_RETEST"]),
+    ("old 5 setups",           ["SUDDEN_DROP", "DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
 ]
 
 COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
@@ -89,6 +88,7 @@ import scanner as s
 
 NAMES = {
     "SUPPORT_UPTREND": "Support + oversold + uptrend",
+    "SUPPORT_RETEST":  "Support retest (cut if broken)",
     "SUPPORT_BACKUP":  "Support + oversold + not last support",
     "SUPPORT_PLAIN":   "Support + oversold (original)",
     "PUMP_PULLBACK":   "Pump pullback",
@@ -138,6 +138,8 @@ def scalp_hist(d5i, a15):
     h1 = (c.iloc[-1] / c.iloc[-13] - 1) * 100 if len(c) > 13 else 0
     return h1 <= s.SCALP_MAX_1H
 
+RETEST_ABOVE = 15   # Support retest: price must have been 15%+ above the zone in the last 6h (pumped, then came back)
+
 def signals(d5, d15, d1h):
     """For every 5m candle: which setups would buy here? Uses only candles closed at that time."""
     want = set(SETUPS)
@@ -173,6 +175,9 @@ def signals(d5, d15, d1h):
             if "SUPPORT_PLAIN" in want: out["SUPPORT_PLAIN"].append(i)
             if "SUPPORT_BACKUP" in want and zone().get("below"): out["SUPPORT_BACKUP"].append(i)
             if "SUPPORT_UPTREND" in want and up(): out["SUPPORT_UPTREND"].append(i)
+        if "SUPPORT_RETEST" in want and oversold and zone() and zone()["kind"] == "flip" and price >= zone()["low"]:
+            if d5["h"].iloc[max(0, i - 72):i + 1].max() >= zone()["high"] * (1 + RETEST_ABOVE / 100):
+                out["SUPPORT_RETEST"].append(i); out.setdefault("_zlo", {})[i] = zone()["low"]
         if "TREND_PULLBACK" in want and s.trend_pullback(a15, a1h if len(a1h) >= 50 else None, price):
             z = zone()
             if z and z.get("below"): out["TREND_PULLBACK"].append(i)
@@ -419,6 +424,8 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             p_cut = pos["first"] * (1 - R["CUT_PCT"] / 100) if R.get("CUT_PCT") else 0
             lvl = max(p_sl, p_mc, p_cut)                 # whichever cut is hit first (highest price)
             if lvl and l <= lvl: fill, kind = min(o, lvl), "SL"
+            elif pos.get("zlo") and c < pos["zlo"] * (1 - R.get("ZONE_BREAK", 3) / 100):
+                fill, kind = c, "SL"                     # support broke (5m close under it): cut loss
             else:
                 g_hi = (h * (1 - fee) / avg - 1) * 100
                 tr = R.get("TP_TRAIL_AFTER")
@@ -457,7 +464,8 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 px = data[ci][1]["c"].iloc[ri]
                 open_[ci] = {"tokens": R["ENTRY_SOL"] * (1 - fee) / (px * (1 + cost(ci, R["ENTRY_SOL"]))),
                              "sol_in": R["ENTRY_SOL"], "last": px, "first": px, "t0": t,
-                             "adds": 0, "peak": -999, "setup": x, "now": px}
+                             "adds": 0, "peak": -999, "setup": x, "now": px,
+                             "zlo": sigs[ci].get("_zlo", {}).get(ri) if x == "SUPPORT_RETEST" else None}
                 cash -= R["ENTRY_SOL"]
         eq = cash + sum(p["tokens"] * p["now"] * (1 - fee) for p in open_.values())
         peak_eq = max(peak_eq, eq); max_dd = max(max_dd, peak_eq - eq)
