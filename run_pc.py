@@ -96,7 +96,8 @@ def check_commands(wait=0):
             scanner.tg_send("🔄 Restarting the bot (back in about 30 sec)..."); time.sleep(2); os._exit(3)
         elif txt.startswith("/help") or txt == "/start":
             scanner.tg_send("Commands:\n/pnl - profit & loss summary\n/history - coins holding now + last closed trades\n"
-                            "/setups - buy setups and rules in use now\n"
+                            "/setups - buy setups and rules in use now\n/why - why the bot is not buying\n"
+                            "/skip NAME or ADDRESS - never buy a coin · /unskip · /skips\n"
                             "/settings - see settings · /set NAME VALUE - change one (e.g. /set reserve 3)\n"
                             "/backtest - run the backtest · /gridtest - grid scalping test\n/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
@@ -159,11 +160,13 @@ try:                        # show /pnl in the bot's menu button
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
                                      {"command": "history", "description": "Coins holding now + last trades"},
                                      {"command": "setups", "description": "Buy setups and rules in use now"},
+                                     {"command": "why", "description": "Why the bot is not buying now"},
+                                     {"command": "skips", "description": "Coins the bot must never buy"},
                                      {"command": "backtest", "description": "Run the backtest (/backtest fresh = new data)"},
                                      {"command": "gridtest", "description": "Grid scalping test (/gridtest fresh = new data)"},
                                      {"command": "settings", "description": "See settings (/set NAME VALUE to change)"},
                                      {"command": "update", "description": "Get the newest bot from GitHub + restart"},
-                                     {"command": "learned", "description": "Chart patterns learned from stop losses"},
+                                     {"command": "learned", "description": "Chart patterns learned from losing trades"},
                                      {"command": "closeall", "description": "Sell every open paper coin now"},
                                      {"command": "close", "description": "Sell one coin: /close SYMBOL"}]})
 except Exception: pass

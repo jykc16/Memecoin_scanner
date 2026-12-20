@@ -271,6 +271,7 @@ def _buy(pos, price, sol):
     pos["avg"] = pos["sol_in"] / pos["tokens"]          # break-even price incl. fees
     pos["last_buy"] = price
 
+WHY = []                    # (coin, reason it was not bought; None = bought), read by /why
 _lock = threading.RLock()   # the scan and the fast price check both update the same file
 
 def update(signals, prices, send, link, active=None):
@@ -393,12 +394,14 @@ def _update(signals, prices, send, link, active=None):
             send(f"🎯 <b>DAILY TARGET HIT</b>  +{today_pnl:.3f} SOL today (target {DAILY_TARGET_SOL:g})\n"
                  f"No new coins until tomorrow 12am. Open coins are still managed (TP / add / stop loss).\n"
                  f"{_summary(st)}")
+        WHY.extend((x[0]["baseToken"]["symbol"], "daily target reached") for x in signals)
         signals = []
     if DAILY_LOSS_LIMIT_SOL and today_pnl <= -DAILY_LOSS_LIMIT_SOL:
         if st.get("loss_day") != day:
             st["loss_day"] = day
             send(f"⛔ <b>DAILY LOSS LIMIT HIT</b>  {today_pnl:+.3f} SOL today (limit -{DAILY_LOSS_LIMIT_SOL:g})\n"
                  f"No new coins until tomorrow 12am. Open coins are still managed.\n{_summary(st)}")
+        WHY.extend((x[0]["baseToken"]["symbol"], "daily loss limit reached") for x in signals)
         signals = []
     blocks = {t: ts for t, ts in st.get("sl_block", {}).items() if now - ts < SL_COOLDOWN_H * 3600}
     st["sl_block"] = blocks
@@ -408,18 +411,22 @@ def _update(signals, prices, send, link, active=None):
         p, tfs = sig[0], sig[1]
         zone = sig[2] if len(sig) > 2 else None
         tok = p["baseToken"]["address"]
-        if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
-        if tok in blocks: continue                            # lost money on this coin recently
+        no = lambda why: WHY.append((p["baseToken"]["symbol"], why))
+        if tok in st["open"]: continue
+        if len(st["open"]) >= MAX_OPEN: no(f"already holding the max {MAX_OPEN} coins"); continue
+        if len(tfs) < MIN_OS_TFS: no("not enough timeframes oversold"); continue
+        if tok in blocks: no(f"lost on it recently: {SL_COOLDOWN_H - (now - blocks[tok]) / 3600:.1f}h left"); continue                            # lost money on this coin recently
         fp = sig[3] if len(sig) > 3 else None
         why_bad = _looks_bad(st, fp)
         if why_bad:                                           # learned: this chart looks like past losers
             st["learn_skips"] = st.get("learn_skips", 0) + 1
             st.setdefault("learn_log", []).append(f"{p['baseToken']['symbol']}: {why_bad}")
             st["learn_log"] = st["learn_log"][-20:]
+            no(f"learning filter: {why_bad}")
             print(f"LEARN FILTER skipped {p['baseToken']['symbol']}: {why_bad}")
             continue
         size = SCALP_SOL if _setup_name(tfs) == "Scalp" else ENTRY_SOL
-        if st["cash"] - size < RESERVE_SOL: continue         # keep the reserve for averaging down
+        if st["cash"] - size < RESERVE_SOL: no("not enough free SOL above the reserve"); continue         # keep the reserve for averaging down
         price = float(p.get("priceUsd") or 0)
         if price <= 0: continue
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
@@ -429,6 +436,7 @@ def _update(signals, prices, send, link, active=None):
         _buy(pos, price, size)
         st["cash"] -= size
         st["open"][tok] = pos
+        WHY.append((pos["sym"], None))
         rules = (f"TP +{SCALP_TP_PCT}% · SL −{SCALP_SL_PCT}% · max {SCALP_MAX_MIN} min · no adds" if size == SCALP_SOL and pos["setup"] == "Scalp"
                  else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
                       + f" · add every −{DCA_STEP_PCT}% · "

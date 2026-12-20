@@ -693,6 +693,8 @@ def skip_command(txt):
 
 def handle_command(txt):
     """Telegram commands handled here, so new ones only need scanner.py."""
+    if txt.startswith("/why"):
+        return why_text()
     if txt.split()[0] in ("/skip", "/unskip", "/skips"):
         return skip_command(txt)
     if txt.startswith("/settings"):
@@ -738,13 +740,17 @@ def run_paper(cands, signals):
     held = paper._load()["open"]
     safe, skips = [], _load_skips()
     for sig in signals:                                # rug check only coins we might actually buy
-        mint = sig[0]["baseToken"]["address"]
-        if mint in held: continue
+        mint, sym = sig[0]["baseToken"]["address"], sig[0]["baseToken"]["symbol"]
+        if SCANS: SCANS[-1]["signals"].add(sym.strip())
+        if mint in held: _note(sym, "already holding it"); continue
         if is_skipped(sig[0]["baseToken"], skips):
+            _note(sym, "on your /skip list")
             print(f"SKIP LIST blocked {sig[0]['baseToken']['symbol']}"); continue
         ok, why = rug_ok(mint)
         if ok: safe.append(sig)
-        else: print(f"RUG CHECK blocked {sig[0]['baseToken']['symbol']}: {why}")
+        else:
+            _note(sym, f"rug check: {why}")
+            print(f"RUG CHECK blocked {sig[0]['baseToken']['symbol']}: {why}")
     signals = safe
     prices = {p["baseToken"]["address"]: _px(p) for p in cands}
     active = set(prices)                               # passed all filters this scan
@@ -753,11 +759,56 @@ def run_paper(cands, signals):
     for p in ds_pairs(missing):                       # coins we hold that left the trending list
         prices[p["baseToken"]["address"]] = _px(p)
         if passes(p): active.add(p["baseToken"]["address"])
+    paper.WHY.clear()
     st = paper.update(signals, prices, tg_send, paper_link, active)
+    for sym, why in list(paper.WHY):
+        if why is not None: _note(sym, why)
+        elif SCANS: SCANS[-1]["bought"].append(sym)
     print("PAPER:", paper._summary(st))
 
-# ---------- One scan ----------
+# ---------- /why: what happened in the last scans (kept in memory, starts empty after a restart) ----------
+SCANS = []          # last 36 scans = about 3 hours
+
+def _note(sym, why):
+    """Remember why a coin with a buy signal was not bought."""
+    if SCANS: SCANS[-1]["blocks"].append((str(sym).strip(), why))
+
+def why_text():
+    now, e = time.time(), html.escape
+    ago = lambda t: f"{(now - t) / 60:.0f} min ago"
+    done = [x for x in SCANS if x.get("end")]
+    if not done:
+        return ("🔎 The first scan since the bot started is still running. Try /why again in a few minutes."
+                if SCANS else "🔎 No scan has run yet. Try again in a few minutes.")
+    x = done[-1]; lines = ["🔎 <b>WHY NO TRADE</b>", "", f"<b>Last scan</b>: finished {ago(x['end'])}"]
+    if not SCANS[-1].get("end"): lines.append(f"New scan running now (started {ago(SCANS[-1]['start'])})")
+    elif now - x["end"] > 15 * 60: lines.append("⚠️ No scan for over 15 min. Try /restart")
+    if x.get("error"): lines.append(f"⚠️ The scan stopped with an error: {e(x['error'][:200])}")
+    lines.append(f"Coins checked: {x['coins']} · with a buy signal: {len(x['signals'])} · bought: {len(x['bought'])}")
+    if x["coins"] == 0 and not x.get("error"): lines.append("⚠️ No coin passed the basic filters, or the price sites did not answer")
+    if x["nochart"]: lines.append(f"⚠️ No chart data for {x['nochart']} coins (price site too busy)")
+    seen = list(dict.fromkeys(x["blocks"]))
+    for sym, why in seen[:12]: lines.append(f"• {e(sym)}: {e(why)}")
+    if not x["signals"] and x["coins"] and not x.get("error"): lines.append("• No coin has a buy setup right now")
+    tot = {}
+    for d in done:
+        for sym, why in set(d["blocks"]): tot.setdefault(why.split(":")[0], set()).add(sym)
+    lines += ["", f"<b>Since {ago(done[0]['start'])}</b>: {len(done)} scans · "
+              f"{len(set(y for d in done for y in d['signals']))} coins with a signal · {sum(len(d['bought']) for d in done)} buys"]
+    for why, syms in sorted(tot.items(), key=lambda k: -len(k[1])): lines.append(f"• {e(why)}: {len(syms)} coins")
+    return "\n".join(lines)
+
 def main():
+    SCANS.append({"start": time.time(), "coins": 0, "nochart": 0, "signals": set(), "bought": [], "blocks": []})
+    del SCANS[:-36]
+    cur = SCANS[-1]
+    try: _scan()
+    except Exception as ex:
+        cur["error"] = f"{type(ex).__name__}: {ex}"; raise
+    finally: cur["end"] = time.time()
+
+# ---------- One scan ----------
+def _scan():
     if not TG_TOKEN or not TG_CHAT_ID:
         print("Missing TG_TOKEN / TG_CHAT_ID secrets"); return
     last_alert, last_price = load_state()
@@ -767,6 +818,7 @@ def main():
     cands = get_candidates()
     print(f"[{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M:%S}] {len(cands)} coins passed filters")
     table, n_sent, signals = [], 0, []
+    if SCANS: SCANS[-1]["coins"] = len(cands)
     for p in cands:
         tok = p["baseToken"]["address"]
         pc = p.get("priceChange") or {}
@@ -792,6 +844,7 @@ def main():
         for tf in TIMEFRAMES:
             dfs[tf] = candles(p["pairAddress"], tf)
             res[tf] = analyze(dfs[tf])
+        if SCANS and not len(dfs["5m"]): SCANS[-1]["nochart"] += 1
         os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
         ok = bool(os_tfs)
         dip = h1 <= -DIP_MIN_PCT if DIP_BUY else False
@@ -865,6 +918,8 @@ def main():
         bl = bleeding(dfs["15m"], dfs["1h"], price) if BLEED_FILTER else None
         if bl:                                             # bleeding chart: drop every buy signal for this coin
             before = len(signals)
+            if SCANS and any(x[0] is p for x in signals):
+                SCANS[-1]["signals"].add(p["baseToken"]["symbol"].strip()); _note(p["baseToken"]["symbol"], f"bleeding chart: {bl}")
             signals = [x for x in signals if x[0] is not p]
             row["bleed"] = bl
             if len(signals) < before: print(f"BLEED FILTER skipped {p['baseToken']['symbol']}: {bl}")
@@ -886,6 +941,8 @@ def main():
             sw = swing_6h(dfs)
             if sw > SWING_6H_MAX:                          # wild coin: drop every buy signal for it
                 signals = [x for x in signals if x[0] is not p]
+                if SCANS: SCANS[-1]["signals"].add(p["baseToken"]["symbol"].strip())
+                _note(p["baseToken"]["symbol"], f"too wild: 6h swing {sw:.0f}%")
                 print(f"SWING FILTER skipped {p['baseToken']['symbol']}: 6h swing {sw:.0f}%")
         key = tok + ":os:" + "+".join(os_tfs)        # new timeframe oversold = new alert
         if ok and time.time() - last_alert.get(key, 0) > COOLDOWN_MIN * 60:
