@@ -601,6 +601,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
     "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
     "swing6h":  ("scanner", "SWING_6H_MAX",   "skip coins with 6h swing over X% (0 = off)"),
+    "supportbreak": ("paper", "SUPPORT_BREAK_PCT", "Support + oversold: cut if X% under the support (0 = off)"),
 }
 SET_SWITCH = {  # name: (variable, setup)
     "sudden":  ("SUDDEN_DROP",          "Sudden drop"),

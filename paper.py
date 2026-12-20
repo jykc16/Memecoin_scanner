@@ -12,6 +12,7 @@ ADD_SOL       = 1.0     # each average-down buy
 DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
 MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
 TP_FIXED      = True    # True = sell as soon as the coin is +TP_MIN_PCT (sudden pumps of +10% go to pump mode)
+SUPPORT_BREAK_PCT = 3   # Support + oversold coins: cut at once if price falls 3% under the support zone (0 = off)
 TP_MIN_PCT    = 5       # fixed take-profit: +5% over average price
 TP_TRAIL_AFTER = 0      # 0 = sell at +5%. e.g. 3 = after +5%, hold and sell 3% below the peak (never under +5%)
 TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+10%)
@@ -349,7 +350,8 @@ def _update(signals, prices, send, link, active=None):
             sell = gain >= TP_MAX_PCT or (pos["peak"] >= TP_MIN_PCT and 0 < gain <= pos["peak"] - TP_TRAIL_PCT)
         out = _sell_out(pos, price)
         mc_cut = bool(MC_CUT_USD and pos.get("mc") and pos["mc"] < MC_CUT_USD)
-        stop = (bool(STOP_LOSS_SOL) and out - pos["sol_in"] <= -STOP_LOSS_SOL) or mc_cut
+        zone_cut = bool(SUPPORT_BREAK_PCT and pos.get("zlo") and price < pos["zlo"] * (1 - SUPPORT_BREAK_PCT / 100))
+        stop = (bool(STOP_LOSS_SOL) and out - pos["sol_in"] <= -STOP_LOSS_SOL) or mc_cut or zone_cut
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
                    and out - pos["sol_in"] >= 0)
         if sell or stop or timeout:
@@ -364,6 +366,7 @@ def _update(signals, prices, send, link, active=None):
             hrs = (now - pos["opened"]) / 3600
             title = ("✅ <b>PAPER SELL (TP)</b>" if sell
                      else f"🛑 <b>PAPER CUT LOSS (MC ${pos['mc']/1000:.0f}K, under ${MC_CUT_USD/1000:.0f}K)</b>" if stop and mc_cut
+                     else f"🛑 <b>PAPER CUT LOSS (support ${pos['zlo']:.8g} broke)</b>" if stop and zone_cut
                      else "🛑 <b>PAPER STOP LOSS</b>" if stop
                      else f"⏱ <b>PAPER SELL (break-even after {TIME_LIMIT_H}h)</b>")
             send(f"{title} {html.escape(pos['sym'])}  {gain:+.1f}%\n"
@@ -432,6 +435,7 @@ def _update(signals, prices, send, link, active=None):
         pos = {"sym": p["baseToken"]["symbol"], "pair": p["pairAddress"], "tokens": 0.0, "sol_in": 0.0,
                "avg": 0.0, "last_buy": price, "adds": 0, "opened": now, "peak": -999,
                "setup": _setup_name(tfs), "fp": fp,
+               "zlo": zone["low"] if zone and _setup_name(tfs) == "Support + oversold" else None,
                "liq": (p.get("liquidity") or {}).get("usd"), "sol_usd": _sol_usd(p)}
         _buy(pos, price, size)
         st["cash"] -= size

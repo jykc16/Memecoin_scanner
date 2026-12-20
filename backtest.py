@@ -53,17 +53,18 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 _BASE = {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
          "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "COOL_LOSS": True}
 # Support retest coins are also cut when a 5m candle closes ZONE_BREAK% under their support zone
-PROFILES = [("CURRENT, support break 3%", {**_BASE, "ZONE_BREAK": 3}),
-            ("CURRENT, support break 5%", {**_BASE, "ZONE_BREAK": 5})]
+PROFILES = [("support cut 3% under zone", {**_BASE, "ZONE_BREAK": 3}),
+            ("support cut 5% under zone", {**_BASE, "ZONE_BREAK": 5}),
+            ("no support cut (before)",   {**_BASE, "ZONE_BREAK": 0})]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
 EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPORT",)]
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
-    ("1h dip + pump pullback", ["DIP_1H", "PUMP_PULLBACK"]),
-    ("+ support retest",       ["DIP_1H", "PUMP_PULLBACK", "SUPPORT_RETEST"]),
-    ("old 5 setups",           ["SUDDEN_DROP", "DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
+    ("dip+pump+sudden+support", ["DIP_1H", "PUMP_PULLBACK", "SUDDEN_DROP", "SUPPORT_UPTREND"]),
+    ("1h dip + pump pullback",  ["DIP_1H", "PUMP_PULLBACK"]),
+    ("old 5 setups",            ["SUDDEN_DROP", "DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
 ]
 
 COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
@@ -174,7 +175,8 @@ def signals(d5, d15, d1h):
         if oversold and want & {"SUPPORT_UPTREND", "SUPPORT_BACKUP", "SUPPORT_PLAIN"} and zone():
             if "SUPPORT_PLAIN" in want: out["SUPPORT_PLAIN"].append(i)
             if "SUPPORT_BACKUP" in want and zone().get("below"): out["SUPPORT_BACKUP"].append(i)
-            if "SUPPORT_UPTREND" in want and up(): out["SUPPORT_UPTREND"].append(i)
+            if "SUPPORT_UPTREND" in want and up():
+                out["SUPPORT_UPTREND"].append(i); out.setdefault("_zlo", {})[i] = zone()["low"]
         if "SUPPORT_RETEST" in want and oversold and zone() and zone()["kind"] == "flip" and price >= zone()["low"]:
             if d5["h"].iloc[max(0, i - 72):i + 1].max() >= zone()["high"] * (1 + RETEST_ABOVE / 100):
                 out["SUPPORT_RETEST"].append(i); out.setdefault("_zlo", {})[i] = zone()["low"]
@@ -424,7 +426,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             p_cut = pos["first"] * (1 - R["CUT_PCT"] / 100) if R.get("CUT_PCT") else 0
             lvl = max(p_sl, p_mc, p_cut)                 # whichever cut is hit first (highest price)
             if lvl and l <= lvl: fill, kind = min(o, lvl), "SL"
-            elif pos.get("zlo") and c < pos["zlo"] * (1 - R.get("ZONE_BREAK", 3) / 100):
+            elif R.get("ZONE_BREAK") and pos.get("zlo") and c < pos["zlo"] * (1 - R.get("ZONE_BREAK", 3) / 100):
                 fill, kind = c, "SL"                     # support broke (5m close under it): cut loss
             else:
                 g_hi = (h * (1 - fee) / avg - 1) * 100
@@ -465,7 +467,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 open_[ci] = {"tokens": R["ENTRY_SOL"] * (1 - fee) / (px * (1 + cost(ci, R["ENTRY_SOL"]))),
                              "sol_in": R["ENTRY_SOL"], "last": px, "first": px, "t0": t,
                              "adds": 0, "peak": -999, "setup": x, "now": px,
-                             "zlo": sigs[ci].get("_zlo", {}).get(ri) if x == "SUPPORT_RETEST" else None}
+                             "zlo": sigs[ci].get("_zlo", {}).get(ri) if x in ("SUPPORT_RETEST", "SUPPORT_UPTREND") else None}
                 cash -= R["ENTRY_SOL"]
         eq = cash + sum(p["tokens"] * p["now"] * (1 - fee) for p in open_.values())
         peak_eq = max(peak_eq, eq); max_dd = max(max_dd, peak_eq - eq)
