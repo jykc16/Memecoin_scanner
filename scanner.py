@@ -661,8 +661,40 @@ def set_command(txt):
     json.dump(saved, open(SETTINGS_FILE, "w", encoding="utf-8"), indent=1)
     return msg + "\nActive now and kept after restarts.", False
 
+# ---------- /skip: coins the bot must never buy (saved in skip_coins.json, kept after restarts and /set reset) ----------
+SKIP_FILE = "skip_coins.json"
+
+def _load_skips():
+    try: return json.load(open(SKIP_FILE, encoding="utf-8"))
+    except Exception: return []
+
+def is_skipped(tok, skips=None):
+    """Match by coin name or contract address (Telegram commands arrive in lower case)."""
+    skips = _load_skips() if skips is None else skips
+    return (tok.get("symbol") or "").strip().lower() in skips or (tok.get("address") or "").lower() in skips
+
+def skip_command(txt):
+    cmd, _, name = txt.strip().lower().partition(" ")
+    name = name.strip().lstrip("$"); skips = _load_skips(); e = html.escape
+    if cmd == "/unskip" and name:
+        if name not in skips: return f"{e(name.upper())} is not on the skip list."
+        skips.remove(name); msg = f"✅ {e(name.upper())} removed. The bot can buy it again."
+    elif cmd == "/skip" and name:
+        if name not in skips: skips.append(name)
+        msg = f"🚫 {e(name.upper())} will not be bought again. Undo: /unskip {e(name)}"
+        import paper
+        held = [o["sym"] for t, o in paper._load()["open"].items() if is_skipped({"symbol": o["sym"], "address": t}, [name])]
+        if held: msg += f"\n⚠️ You still hold it and it can still get adds. Sell now: /close {e(held[0].strip())}"
+    else:
+        return ("🚫 Skip list: " + (", ".join(e(x.upper() if len(x) < 30 else x) for x in skips) or "empty")
+                + "\n/skip NAME or /skip ADDRESS to add · /unskip NAME to remove")
+    json.dump(skips, open(SKIP_FILE, "w", encoding="utf-8"), indent=1)
+    return msg
+
 def handle_command(txt):
     """Telegram commands handled here, so new ones only need scanner.py."""
+    if txt.split()[0] in ("/skip", "/unskip", "/skips"):
+        return skip_command(txt)
     if txt.startswith("/settings"):
         return settings_text()
     if txt.startswith("/set ") or txt == "/set":
@@ -704,10 +736,12 @@ def handle_command(txt):
 def run_paper(cands, signals):
     import paper
     held = paper._load()["open"]
-    safe = []
+    safe, skips = [], _load_skips()
     for sig in signals:                                # rug check only coins we might actually buy
         mint = sig[0]["baseToken"]["address"]
         if mint in held: continue
+        if is_skipped(sig[0]["baseToken"], skips):
+            print(f"SKIP LIST blocked {sig[0]['baseToken']['symbol']}"); continue
         ok, why = rug_ok(mint)
         if ok: safe.append(sig)
         else: print(f"RUG CHECK blocked {sig[0]['baseToken']['symbol']}: {why}")
