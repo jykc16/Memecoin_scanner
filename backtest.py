@@ -47,26 +47,16 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 # MAX_ADDS = adds per coin · STEP_PCT = add after every -X% from the last buy
 # CUT_PCT  = cut if price falls X% below the FIRST buy (0 = off) · SL_SOL = cut at -X SOL (0 = off)
 # MC_CUT   = cut if market cap falls below this USD (0 = off)
-PROFILES = [
-    # CURRENT bot: TP +5%, pump trail 3%, cut -2 SOL, skip 6h swing over 80%, break-even exit after 12h.
-    # Scale-out tests: after an add, if price bounces X% above that add's price, sell that 1 SOL back
-    # (less SOL left in the coin if it drops again). The bot can add again if it falls again.
-    ("CURRENT bot",                 {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80}),
-    ("+10%, keep 2 SOL in coin",    {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10, "KEEP_ADDS": 1}),
-    ("+5%, keep 2 SOL in coin",     {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5, "KEEP_ADDS": 1}),
-    ("+10%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 10}),
-    ("+7%, down to 1 SOL entry",        {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 7}),
-    ("+5%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 5}),
-    ("+15%, down to 1 SOL entry",       {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12, "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "SCALE_OUT": 15}),
-]
-
-
-
-
-
-
-
-
+# COOL_LOSS = no re-buy for 12h after ANY losing trade (live bot since 20 Dec 2026; False = only after a stop loss)
+# PUMP: OFF = sell at +5% even in a sudden pump · GAP = pump exits filled X% worse than the rule (live ones slipped a lot)
+_BASE = {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
+         "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "COOL_LOSS": True}
+PROFILES = [("CURRENT: cut 2, 5 adds", _BASE),
+            ("CURRENT, old re-buy rule", {**_BASE, "COOL_LOSS": False}),
+            ("CURRENT, pump mode off", {**_BASE, "PUMP": {"OFF": True}}),
+            ("CURRENT, pump exits 10% worse", {**_BASE, "PUMP": {"TRAIL": 3, "FLOOR": 5, "GAP": 10}})]
+PROFILES += [(f"cut {cut:g}, {adds} adds", {**_BASE, "SL_SOL": cut, "MAX_ADDS": adds})
+             for cut in (2.0, 1.0, 0.5, 0.3) for adds in (5, 2, 1, 0) if (cut, adds) != (2.0, 5)]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
@@ -77,7 +67,7 @@ SETUP_SETS = [
     # ("no Sudden drop", ["DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
 ]
 
-COST_TESTS        = [False, True] # False = paper (fee only), True = realistic (price impact + slippage)
+COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
 SLIPPAGE_PCT      = 0.5           # extra slippage per buy and per sell in realistic mode
 ASSUMED_LIQ       = 30000         # liquidity (USD) used for coins from an old cache without liquidity data
 SOL_USD_FALLBACK  = 150           # only used if the live SOL price can't be fetched
@@ -415,11 +405,13 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 elif gp(l) <= floor:      # on the candle pump mode started, the open was before the pump: sell at the floor
                     fill, kind = (px_at(floor) if pos.get("rnew") else min(o, px_at(floor))), "PUMP"
                 pos["rnew"] = False
+                if kind and PM.get("GAP"): fill *= 1 - PM["GAP"] / 100   # price fell faster than the bot could sell
                 if kind:
                     val = pos["tokens"] * fill
                     out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"] + pos.get("part", 0); cash += out
                     closed.append({"pnl": pnl, "exit": kind, "setup": pos["setup"], "day": d})
                     day_pnl[d] = day_pnl.get(d, 0) + pnl; del open_[ci]
+                    if R.get("COOL_LOSS") and pnl < 0: block[ci] = t + R["COOLDOWN_H"] * 3600
                 continue
             mc_now, c_last = MCS.get(data[ci][0], (0, 0))
             p_mc = R["MC_CUT"] * c_last / mc_now if R.get("MC_CUT") and mc_now and c_last else 0
@@ -452,7 +444,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 out = val * (1 - cost(ci, val)) * (1 - fee); pnl = out - pos["sol_in"] + pos.get("part", 0); cash += out
                 closed.append({"pnl": pnl, "exit": kind, "setup": pos["setup"], "day": d})
                 day_pnl[d] = day_pnl.get(d, 0) + pnl
-                if kind == "SL": block[ci] = t + R["COOLDOWN_H"] * 3600
+                if kind == "SL" or (R.get("COOL_LOSS") and pnl < 0): block[ci] = t + R["COOLDOWN_H"] * 3600
                 del open_[ci]
         today = day_pnl.get(d, 0)                # 2) daily stops
         if today >= W["DAILY_TARGET"]: target.add(d)

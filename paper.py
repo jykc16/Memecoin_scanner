@@ -28,7 +28,7 @@ SCALP_TP_PCT   = 4      # sell at +4%
 SCALP_SL_PCT   = 3      # sell at -3%
 SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-even (backtest: best realistic result)
-SL_COOLDOWN_H = 12      # after a stop loss, don't buy that coin again for 12h
+SL_COOLDOWN_H = 12      # after ANY losing trade (stop loss, pump exit, manual...), don't buy that coin again for 12h
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 # Sudden pump: normal coins sell at +5%. If a coin JUMPS fast through +5%, hold it and sell near the peak.
 RUNNER         = True
@@ -85,6 +85,7 @@ def close_positions(prices, send, link, which=None):
                                  "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "MANUAL",
                                  "setup": pos.get("setup", "?")})
             _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
+            if pnl < 0: st.setdefault("sl_block", {})[tok] = now
             del st["open"][tok]
             done.append(f"• {html.escape(pos['sym'])} {gain:+.1f}% · {pnl:+.3f} SOL")
         _save(st)
@@ -153,11 +154,11 @@ def report(st=None):
 
 # ---------- Learn from losses ----------
 LEARN          = True
-LEARN_MIN_LOSSES = 2    # start filtering after 2 stop losses are remembered
+LEARN_MIN_LOSSES = 2    # start filtering after 2 losing trades are remembered
 LEARN_K        = 3      # compare with the 3 most similar past trades
-LEARN_BAD_VOTES = 2     # skip if 2 of those 3 were stop losses...
+LEARN_BAD_VOTES = 2     # skip if 2 of those 3 lost money...
 LEARN_MAX_DIST = 1.5    # ...and they are this similar (smaller = must look more alike)
-LEARN_TWIN_DIST = 0.6   # always skip if almost identical to a past stop loss
+LEARN_TWIN_DIST = 0.6   # always skip if almost identical to a past losing trade
 FP_NAMES = ["1h %", "6h %", "24h %", "below 3d peak %", "vs 1h EMA50 %", "EMA21-50 gap %",
             "15m volatility", "5m stoch", "volume trend", "buy/sell"]
 FP_SCALE = [10, 20, 40, 25, 20, 10, 3, 30, 1.0, 0.5]
@@ -168,34 +169,38 @@ def _dist(a, b):
 def _remember(st, pos, pnl, reason):
     if pos.get("fp"):
         st.setdefault("memory", []).append({"sym": pos["sym"], "fp": pos["fp"], "pnl": round(pnl, 4),
-                                            "bad": reason == "SL", "setup": pos.get("setup", "?")})
+                                            "bad": pnl < 0, "reason": reason, "setup": pos.get("setup", "?")})
         st["memory"] = st["memory"][-300:]
 
+def _lost(m):
+    """A remembered trade is bad if it lost money (also fixes old memories that only counted stop losses)."""
+    return m.get("pnl", 0) < 0
+
 def _looks_bad(st, fp):
-    """Return a reason if this chart looks like past stop losses, else None."""
+    """Return a reason if this chart looks like past losing trades, else None."""
     mem = [m for m in st.get("memory", []) if m.get("fp")]
-    bad = [m for m in mem if m["bad"]]
+    bad = [m for m in mem if _lost(m)]
     if not LEARN or not fp or not bad: return None
     near_bad = min(bad, key=lambda m: _dist(fp, m["fp"]))
     d_bad = _dist(fp, near_bad["fp"])
     if d_bad <= LEARN_TWIN_DIST:
-        return f"looks like {near_bad['sym']} (stop loss {near_bad['pnl']:+.2f} SOL)"
+        return f"looks like {near_bad['sym']} (lost {near_bad['pnl']:+.2f} SOL)"
     if len(bad) < LEARN_MIN_LOSSES: return None
     nearest = sorted(mem, key=lambda m: _dist(fp, m["fp"]))[:LEARN_K]
-    votes = sum(1 for m in nearest if m["bad"])
+    votes = sum(1 for m in nearest if _lost(m))
     if votes >= LEARN_BAD_VOTES and d_bad <= LEARN_MAX_DIST:
-        return f"similar to past losers ({', '.join(m['sym'] for m in nearest if m['bad'])})"
+        return f"similar to past losers ({', '.join(m['sym'] for m in nearest if _lost(m))})"
     return None
 
 def learned():
     st = _load(); mem = st.get("memory", [])
-    bad = [m for m in mem if m["bad"]]; good = [m for m in mem if not m["bad"]]
-    lines = [f"🧠 <b>LEARNED PATTERNS</b>", f"Remembered {len(mem)} trades: {len(good)} good · {len(bad)} stop losses",
+    bad = [m for m in mem if _lost(m)]; good = [m for m in mem if not _lost(m)]
+    lines = [f"🧠 <b>LEARNED PATTERNS</b>", f"Remembered {len(mem)} trades: {len(good)} good · {len(bad)} lost money",
              f"Skipped {st.get('learn_skips', 0)} buys that looked like losers"
-             + ("" if len(bad) >= LEARN_MIN_LOSSES else f" (full filter starts after {LEARN_MIN_LOSSES} stop losses)")]
+             + ("" if len(bad) >= LEARN_MIN_LOSSES else f" (full filter starts after {LEARN_MIN_LOSSES} losing trades)")]
     for m in bad[-5:][::-1]:
         f = dict(zip(FP_NAMES, m["fp"]))
-        lines.append(f"🛑 {html.escape(m['sym'])} ({m.get('setup','?')}): 1h {f['1h %']:+.0f}% · 24h {f['24h %']:+.0f}% · "
+        lines.append(f"🛑 {html.escape(m['sym'])} ({m.get('setup','?')}, {m['pnl']:+.2f} SOL): 1h {f['1h %']:+.0f}% · 24h {f['24h %']:+.0f}% · "
                      f"{f['below 3d peak %']:.0f}% below peak · vs EMA50 {f['vs 1h EMA50 %']:+.0f}%")
     for x in st.get("learn_log", [])[-5:][::-1]:
         lines.append(f"⏭ skipped {html.escape(x)}")
@@ -306,6 +311,7 @@ def _update(signals, prices, send, link, active=None):
                                      "setup": pos.get("setup", "?")})
                 _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
                 del st["open"][tok]
+                if pnl < 0: st.setdefault("sl_block", {})[tok] = now   # price gapped down: don't re-buy for 12h
                 send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {gain:+.1f}% (peak +{rp:.0f}%)\n"
                      f"In {pos['sol_in']:.1f} SOL · P&L {pnl:+.3f} SOL · held {(now - pos['opened'])/3600:.1f}h\n"
                      f"{link(pair, tok)}\n{_summary(st)}")
@@ -322,7 +328,7 @@ def _update(signals, prices, send, link, active=None):
                                      "adds": 0, "opened": pos["opened"], "closed": now, "reason": why, "setup": "Scalp"})
                 _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
                 del st["open"][tok]
-                if why == "SL": st.setdefault("sl_block", {})[tok] = now
+                if why == "SL" or pnl < 0: st.setdefault("sl_block", {})[tok] = now
                 icon = {"TP": "✅", "SL": "🛑", "TIME": "⏱"}[why]
                 send(f"{icon} <b>SCALP {'SELL' if why != 'SL' else 'STOP LOSS'}</b> {html.escape(pos['sym'])}  "
                      f"{gain:+.1f}% · {mins:.0f} min\nP&L {pnl:+.3f} SOL\n{link(pair, tok)}\n{_summary(st)}")
@@ -352,7 +358,7 @@ def _update(signals, prices, send, link, active=None):
                                  "reason": "TP" if sell else "SL" if stop else "TIME", "setup": pos.get("setup", "?")})
             _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
             del st["open"][tok]
-            if stop: st.setdefault("sl_block", {})[tok] = now
+            if stop or pnl < 0: st.setdefault("sl_block", {})[tok] = now
             hrs = (now - pos["opened"]) / 3600
             title = ("✅ <b>PAPER SELL (TP)</b>" if sell
                      else f"🛑 <b>PAPER CUT LOSS (MC ${pos['mc']/1000:.0f}K, under ${MC_CUT_USD/1000:.0f}K)</b>" if stop and mc_cut
@@ -402,7 +408,7 @@ def _update(signals, prices, send, link, active=None):
         zone = sig[2] if len(sig) > 2 else None
         tok = p["baseToken"]["address"]
         if tok in st["open"] or len(st["open"]) >= MAX_OPEN or len(tfs) < MIN_OS_TFS: continue
-        if tok in blocks: continue                            # stopped out recently
+        if tok in blocks: continue                            # lost money on this coin recently
         fp = sig[3] if len(sig) > 3 else None
         why_bad = _looks_bad(st, fp)
         if why_bad:                                           # learned: this chart looks like past losers

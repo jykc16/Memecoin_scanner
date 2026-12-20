@@ -526,7 +526,7 @@ def setups_text():
              "<b>Filters</b>",
              f"{on(SWING_6H_MAX)} 🎢 Skip wild coins: 6h high/low swing over {SWING_6H_MAX:g}%",
              f"{on(RUG_CHECK)} 🛡 Rug check · {on(BLEED_FILTER)} 🩸 Bleeding charts (over {BLEED_MAX_DD}% below 3d peak or 1h downtrend)",
-             f"{on(P.LEARN)} 🧠 Learn from stop losses · ✅ Active coins (1h vol ≥ ${MIN_VOL_1H/1000:.0f}K, ≥{MIN_TXNS_1H} trades)",
+             f"{on(P.LEARN)} 🧠 Learn from losing trades · ✅ Active coins (1h vol ≥ ${MIN_VOL_1H/1000:.0f}K, ≥{MIN_TXNS_1H} trades)",
              f"DexScreener: liq ≥ ${MIN_LIQ/1000:.0f}K · FDV ≥ ${MIN_FDV/1000:.0f}K · age ≥ {MIN_AGE_H}h · 24h vol ≥ ${MIN_VOL24/1000:.0f}K", "",
              "<b>Trade rules</b>",
              f"Entry {P.ENTRY_SOL:g} SOL · add {P.ADD_SOL:g} SOL every -{P.DCA_STEP_PCT}% (max {P.MAX_ADDS})",
@@ -534,7 +534,7 @@ def setups_text():
              + (f" · 🚀 sudden pump (+{P.RUNNER_JUMP}% in 5 min): hold, sell {P.RUNNER_TRAIL}% below the peak" if P.RUNNER else ""),
              ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
               + (f"cut loss if MC under ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
-              + f"no re-buy {P.SL_COOLDOWN_H}h after a cut"),
+              + f"no re-buy {P.SL_COOLDOWN_H}h after any losing trade"),
              f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target"
              + (f" / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit" if P.DAILY_LOSS_LIMIT_SOL else " · no daily loss limit"),
              f"{on(P.REALISTIC)} Realistic fills: price impact from liquidity + {P.SLIPPAGE_PCT}% slippage + {P.FEE_PCT}% fee each way"]
