@@ -126,3 +126,60 @@ def main(report=print):
 if __name__ == "__main__":
     main()
     input("\nPress Enter to close...")
+
+
+# ================= LOT GRID: small buys every -X%, each buy sells at +Y% from its own price =================
+# Start with one small buy. Every time price falls STEP% below the last buy, buy another small lot.
+# Each lot sells on its own when price is TP% above that lot's buy price. When all lots are sold, start again.
+# Lots still held at the end are counted at the last price (that is where the hidden losses are).
+LOT_TESTS = [  # (size SOL, step %, TP %, max lots)
+    (0.2, 5, 5, 10), (0.1, 5, 5, 10), (0.2, 5, 5, 20), (0.2, 5, 3, 10),
+    (0.2, 3, 3, 10), (0.2, 8, 5, 10), (0.2, 5, 8, 10), (0.2, 10, 5, 5),
+]
+
+def run_lots(c, size, step, tp, maxlots, slip, sol_usd):
+    sym, liq, a, *_ = c
+    fee = FEE_PCT / 100
+    cost = min(0.5, size * sol_usd / (liq / 2)) + slip / 100
+    lots, sold, last = [], [], None          # lots: (buy price, candle time)
+    peak_lots = 0
+    for t, o, h, l, cl in a:
+        keep = []
+        for px, tb in lots:                  # sell any lot that reached +TP% (not in the candle it was bought)
+            if tb < t and h >= px * (1 + tp / 100):
+                sp = px * (1 + tp / 100)
+                sold.append(size * ((sp * (1 - cost) * (1 - fee)) / (px * (1 + cost)) * (1 - fee) - 1))
+            else: keep.append((px, tb))
+        lots = keep
+        if not lots: last = None
+        if last is None:                     # start (or restart) the grid with one lot at this price
+            lots.append((cl, t)); last = cl
+        while len(lots) < maxlots and l <= last * (1 - step / 100):
+            last *= 1 - step / 100; lots.append((last, t))
+        peak_lots = max(peak_lots, len(lots))
+    end = a[-1][4]
+    held = sum(size * ((end * (1 - cost) * (1 - fee)) / (px * (1 + cost)) * (1 - fee) - 1) for px, _ in lots)
+    return sold, held, len(lots), peak_lots
+
+def lot_main(report=print):
+    t0 = time.time()
+    data = load()
+    if not data: report("No coins with 1-minute candles."); return
+    su = bt.sol_price()
+    hours = sum((c[2][-1][0] - c[2][0][0]) / 3600 for c in data) / len(data)
+    lines = [f"LOT GRID TEST · {len(data)} coins · about {hours:.0f}h of 1m candles · each coin gets its own grid", ""]
+    for label, slip in SLIP_TESTS[1:2] + SLIP_TESTS[:1]:
+        lines.append(f"== {label} ==")
+        lines.append(f"{'lot':>4}{'step':>5}{'TP':>4}{'max':>4}{'sells':>6}{'sold P&L':>9}{'held P&L':>9}{'TOTAL':>8}{'stuck':>6}{'need':>6}")
+        for size, step, tp, mx in LOT_TESTS:
+            sold, held, stuck, peak, need = [], 0, 0, 0, 0
+            for c in data:
+                s_, h_, n_, p_ = run_lots(c, size, step, tp, mx, slip, su)
+                sold += s_; held += h_; stuck += n_; peak = max(peak, p_); need += p_ * size
+            tot = sum(sold) + held
+            lines.append(f"{size:>4g}{step:>4g}%{tp:>3g}%{mx:>4}{len(sold):>6}{sum(sold):>+9.2f}{held:>+9.2f}{tot:>+8.2f}{stuck*size:>6.1f}{need:>6.1f}")
+        lines.append("")
+    lines.append("sold P&L = profit from lots that hit TP · held P&L = lots still open at the end, at the last price")
+    lines.append("stuck = SOL still in open lots at the end · need = SOL needed if every coin's grid hit its worst point")
+    lines.append(f"Took {(time.time()-t0)/60:.1f} min")
+    report("\n".join(lines))
