@@ -3,7 +3,7 @@
 # DCA_STEP_PCT below the last buy; sell everything when price is TP_MIN_PCT..TP_MAX_PCT
 # above the AVERAGE price (trailing between them). Stop loss when a coin is down STOP_LOSS_SOL.
 # Starts with a START_BALANCE fake wallet; no buy or add without enough fake SOL.
-import json, time, html, threading
+import json, os, time, html, threading
 from datetime import datetime, timezone, timedelta
 MYT = timezone(timedelta(hours=8))
 
@@ -274,6 +274,24 @@ def _buy(pos, price, sol):
 
 WHY = []                    # (coin, reason it was not bought; None = bought), read by /why
 _lock = threading.RLock()   # the scan and the fast price check both update the same file
+
+def reset_wallet():
+    """Start a fresh fake wallet. Old trades are kept in the backup folder; learned patterns are kept."""
+    import shutil
+    with _lock:
+        st = _load()
+        os.makedirs("backup", exist_ok=True)
+        stamp = datetime.now(MYT).strftime("%Y%m%d-%H%M")
+        for f in (STATE_FILE, "paper_history.csv"):
+            if os.path.exists(f): shutil.copy(f, os.path.join("backup", f"{stamp}-{f}"))
+        old = _equity(st); n = len(st["closed"]); opened = len(st["open"])
+        new = {"open": {}, "closed": [], "cash": START_BALANCE}
+        for k in ("memory", "learn_log", "learn_skips"):          # keep what the bot learned
+            if k in st: new[k] = st[k]
+        _save(new)
+        return (f"♻️ <b>Paper wallet reset</b> to {START_BALANCE:g} SOL\n"
+                f"Old wallet {old:.2f} SOL · {n} closed trades · {opened} open coins dropped\n"
+                f"Old history saved in the backup folder ({stamp}). Learned patterns kept.")
 
 def update(signals, prices, send, link, active=None):
     with _lock:

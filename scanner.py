@@ -694,6 +694,12 @@ def skip_command(txt):
 
 def handle_command(txt):
     """Telegram commands handled here, so new ones only need scanner.py."""
+    if txt.startswith("/resetwallet"):
+        import paper as P
+        if txt.split()[-1] != "yes":
+            return ("⚠️ This starts a new 10 SOL paper wallet. Open coins are dropped and P&L starts from 0.\n"
+                    "Old trades are saved in the backup folder. To confirm, type: /resetwallet yes")
+        return P.reset_wallet()
     if txt.startswith("/why"):
         return why_text()
     if txt.split()[0] in ("/skip", "/unskip", "/skips"):
