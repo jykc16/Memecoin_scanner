@@ -754,7 +754,8 @@ def handle_command(txt):
         return ("🧪 Backtest started" + (" with saved data (about 1-2 min)." if cached else
                 " - downloading fresh data (about 30-40 min; new trades may be slower meanwhile).")
                 + "\nResults will be sent here.")
-    return None
+    return ("❓ Unknown command. Type /help for the list.\n"
+            "If you just typed /update, wait 5 min and /update again (GitHub can be a few minutes behind).")
 
 def run_paper(cands, signals):
     import paper
