@@ -134,10 +134,10 @@ if __name__ == "__main__":
 # Lots still held at the end are counted at the last price (that is where the hidden losses are).
 LOT_TESTS = [  # (how it sells, size SOL, step %, TP %, max lots)
     # each = every lot sells alone at +TP% over its own price · all = everything sells together at +TP% over the average
-    ("each", 0.1, 5, 5, 10), ("all", 0.1, 5, 5, 10),
-    ("each", 0.1, 5, 8, 10), ("all", 0.1, 5, 8, 10),
-    ("each", 0.1, 10, 8, 10), ("all", 0.1, 10, 5, 10), ("all", 0.1, 10, 8, 10),
-    ("all", 0.1, 5, 3, 10),
+    # Step test: same rules as the grid paper bot, max 1 SOL per coin (10 x 0.1), only the step changes
+    ("all", 0.1, 2, 8, 10), ("all", 0.1, 3, 8, 10), ("all", 0.1, 4, 8, 10),
+    ("all", 0.1, 5, 8, 10), ("all", 0.1, 7, 8, 10), ("all", 0.1, 10, 8, 10),
+    ("each", 0.1, 5, 8, 10), ("each", 0.1, 10, 8, 10),
 ]
 
 def run_all(c, size, step, tp, maxlots, slip, sol_usd):
