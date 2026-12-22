@@ -117,9 +117,15 @@ def self_update():
     try:
         scanner.tg_send("⬇️ Downloading the newest bot files from GitHub...")
         new, changed = {}, []
+        base = GITHUB_RAW                              # ask for the exact newest version: "main" can be 5 min old
+        try:
+            sha = requests.get("https://api.github.com/repos/jykc16/Memecoin_scanner/commits/main", timeout=20,
+                               headers={"Accept": "application/vnd.github.sha"})
+            if sha.ok and len(sha.text.strip()) == 40: base = GITHUB_RAW.replace("/main/", f"/{sha.text.strip()}/")
+        except Exception as e: print("Could not ask GitHub for the newest version:", e)
         for f in UPDATE_FILES:
             if f == "run_pc.py" and not os.path.exists("telegram.txt"): continue   # token still only in run_pc.py
-            r = requests.get(GITHUB_RAW + f, params={"t": int(time.time())}, timeout=30)
+            r = requests.get(base + f, params={"t": int(time.time())}, timeout=30)
             if r.status_code != 200: raise RuntimeError(f"{f}: GitHub said {r.status_code}")
             txt = r.text
             compile(txt, f, "exec")                   # refuse a broken file
