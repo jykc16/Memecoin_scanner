@@ -14,7 +14,7 @@ BUY_ZONE     = 0.25    # buy when price is in the bottom 25% of the range
 MAX_HOLD_MIN = 60      # sell whatever the result after 60 minutes
 COOLDOWN_MIN = 60      # after a stop, wait 60 minutes before scalping that coin again
 PAGES        = 3       # 3 x 1000 one-minute candles = about 2 days per coin
-CACHE_HOURS  = 6
+CACHE_HOURS  = 24
 
 # Settings to compare: every mix of these is tested
 TP_TESTS     = [2, 3, 4]     # sell at +X% above the buy price (round-trip costs are about 1-1.6%)
@@ -132,10 +132,33 @@ if __name__ == "__main__":
 # Start with one small buy. Every time price falls STEP% below the last buy, buy another small lot.
 # Each lot sells on its own when price is TP% above that lot's buy price. When all lots are sold, start again.
 # Lots still held at the end are counted at the last price (that is where the hidden losses are).
-LOT_TESTS = [  # (size SOL, step %, TP %, max lots)
-    (0.2, 5, 5, 10), (0.1, 5, 5, 10), (0.2, 5, 5, 20), (0.2, 5, 3, 10),
-    (0.2, 3, 3, 10), (0.2, 8, 5, 10), (0.2, 5, 8, 10), (0.2, 10, 5, 5),
+LOT_TESTS = [  # (how it sells, size SOL, step %, TP %, max lots)
+    # each = every lot sells alone at +TP% over its own price · all = everything sells together at +TP% over the average
+    ("each", 0.1, 5, 5, 10), ("all", 0.1, 5, 5, 10),
+    ("each", 0.1, 5, 8, 10), ("all", 0.1, 5, 8, 10),
+    ("each", 0.1, 10, 8, 10), ("all", 0.1, 10, 5, 10), ("all", 0.1, 10, 8, 10),
+    ("all", 0.1, 5, 3, 10),
 ]
+
+def run_all(c, size, step, tp, maxlots, slip, sol_usd):
+    """Average down with small lots, then sell everything together at +TP% over the average price."""
+    sym, liq, a, *_ = c
+    fee = FEE_PCT / 100
+    def cost(sol): return min(0.5, sol * sol_usd / (liq / 2)) + slip / 100
+    sold, last, tb, n, tok, peak = [], None, 0, 0, 0.0, 0
+    def out(px): v = tok * px; return v * (1 - cost(v)) * (1 - fee)
+    for t, o, h, l, cl in a:
+        if n and tb < t:                     # not in a candle where it also bought
+            px = (n * size / tok) * (1 + tp / 100)
+            if h >= px: sold.append(out(px) - n * size); n, tok, last = 0, 0.0, None
+        if last is None:
+            last, tb, n = cl, t, 1; tok = size * (1 - fee) / (cl * (1 + cost(size)))
+        else:
+            while n < maxlots and l <= last * (1 - step / 100):
+                last *= 1 - step / 100; n += 1; tb = t
+                tok += size * (1 - fee) / (last * (1 + cost(size)))
+        peak = max(peak, n)
+    return sold, (out(a[-1][4]) - n * size if n else 0), n, peak
 
 def run_lots(c, size, step, tp, maxlots, slip, sol_usd):
     sym, liq, a, *_ = c
@@ -167,18 +190,19 @@ def lot_main(report=print):
     if not data: report("No coins with 1-minute candles."); return
     su = bt.sol_price()
     hours = sum((c[2][-1][0] - c[2][0][0]) / 3600 for c in data) / len(data)
-    lines = [f"LOT GRID TEST · {len(data)} coins · about {hours:.0f}h of 1m candles · each coin gets its own grid", ""]
+    lines = [f"LOT GRID TEST · {len(data)} coins · about {hours:.0f}h of 1m candles · max {LOT_TESTS[0][4]} lots per coin", ""]
     for label, slip in SLIP_TESTS[1:2] + SLIP_TESTS[:1]:
         lines.append(f"== {label} ==")
-        lines.append(f"{'lot':>4}{'step':>5}{'TP':>4}{'max':>4}{'sells':>6}{'sold P&L':>9}{'held P&L':>9}{'TOTAL':>8}{'stuck':>6}{'need':>6}")
-        for size, step, tp, mx in LOT_TESTS:
+        lines.append(f"{'sell':<5}{'lot':>4}{'step':>5}{'TP':>4}{'sells':>6}{'sold P&L':>9}{'held P&L':>9}{'TOTAL':>8}{'stuck':>6}{'need':>6}")
+        for how, size, step, tp, mx in LOT_TESTS:
             sold, held, stuck, peak, need = [], 0, 0, 0, 0
             for c in data:
-                s_, h_, n_, p_ = run_lots(c, size, step, tp, mx, slip, su)
+                s_, h_, n_, p_ = (run_all if how == 'all' else run_lots)(c, size, step, tp, mx, slip, su)
                 sold += s_; held += h_; stuck += n_; peak = max(peak, p_); need += p_ * size
             tot = sum(sold) + held
-            lines.append(f"{size:>4g}{step:>4g}%{tp:>3g}%{mx:>4}{len(sold):>6}{sum(sold):>+9.2f}{held:>+9.2f}{tot:>+8.2f}{stuck*size:>6.1f}{need:>6.1f}")
+            lines.append(f"{how:<5}{size:>4g}{step:>4g}%{tp:>3g}%{len(sold):>6}{sum(sold):>+9.2f}{held:>+9.2f}{tot:>+8.2f}{stuck*size:>6.1f}{need:>6.1f}")
         lines.append("")
+    lines.append("sell each = every lot alone at +TP% · sell all = everything together at +TP% over the average")
     lines.append("sold P&L = profit from lots that hit TP · held P&L = lots still open at the end, at the last price")
     lines.append("stuck = SOL still in open lots at the end · need = SOL needed if every coin's grid hit its worst point")
     lines.append(f"Took {(time.time()-t0)/60:.1f} min")
