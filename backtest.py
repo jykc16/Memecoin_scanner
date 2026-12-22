@@ -183,7 +183,7 @@ def signals(d5, d15, d1h):
         if "TREND_PULLBACK" in want and s.trend_pullback(a15, a1h if len(a1h) >= 50 else None, price):
             z = zone()
             if z and z.get("below"): out["TREND_PULLBACK"].append(i)
-        if "PUMP_PULLBACK" in want and len(a15) >= s.PUMP_LOOKBACK and s.pump_pullback(a15, price):
+        if "PUMP_PULLBACK" in want and s.pump_pullback(d5.iloc[max(0, i - 99):i + 1], a15, price):
             out["PUMP_PULLBACK"].append(i)
         if want & {"DIP_1H", "BIG_DROP_1H"} and i >= 12:
             h1 = (price / d5["c"].iloc[i - 12] - 1) * 100

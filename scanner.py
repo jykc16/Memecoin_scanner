@@ -293,7 +293,8 @@ def trend_pullback(df15, df1h, price):
     if price <= low + 0.25 * (high - low): return None         # gave back most of the run = trend broken
     return {"run": run, "pull": pull, "high": high, "low": low}
 PUMP_MIN_PCT    = 30    # pump of at least +30% (low -> high)...
-PUMP_LOOKBACK   = 24    # ...within the last 24 x 15m candles (6 hours)
+PUMP_TF         = 5     # candle size in minutes for this setup: 5 or 15 (/set pumptf)
+PUMP_HOURS      = 6     # ...within the last 6 hours
 FIB_MIN, FIB_MAX = 0.382, 0.618   # pulled back 38%-62% of the pump (more = pump failed, skip)
 
 def sudden_drop(df5, price):
@@ -302,9 +303,12 @@ def sudden_drop(df5, price):
     chg = (price / hi - 1) * 100
     return chg if chg <= -SUDDEN_PCT else None
 
-def pump_pullback(df15, price):
-    if df15 is None or len(df15) < PUMP_LOOKBACK or price <= 0: return None
-    d = df15.iloc[-PUMP_LOOKBACK:]
+def pump_pullback(df5, df15, price):
+    df, n = (df5, PUMP_HOURS * 12) if PUMP_TF == 5 else (df15, PUMP_HOURS * 4)
+    if (df is None or len(df) < n) and PUMP_TF == 5:       # not enough 5m candles: use 15m for this coin
+        df, n = df15, PUMP_HOURS * 4
+    if df is None or len(df) < n or price <= 0: return None
+    d = df.iloc[-n:]
     h, l = d["h"].astype(float).values, d["l"].astype(float).values
     ih = int(h.argmax())
     if ih == 0: return None
@@ -551,7 +555,7 @@ def setups_text():
              f"{on(SUDDEN_DROP)} ⚡ Sudden drop: -{SUDDEN_PCT}% in ~15 min, with uptrend or support",
              f"{on(DIP_BUY)} 📉 1h dip {DIP_MIN_PCT}-{DIP_MAX_PCT}%, with uptrend or support",
              f"{on(DIP_BUY and BIG_DROP_BUY)} 📉 1h big drop over {DIP_MAX_PCT}%, at support only",
-             f"{on(PUMP_PULLBACK)} 🚀 Pump pullback: +{PUMP_MIN_PCT}% in 6h, pulled back {FIB_MIN*100:.0f}-{FIB_MAX*100:.0f}%",
+             f"{on(PUMP_PULLBACK)} 🚀 Pump pullback: +{PUMP_MIN_PCT}% in {PUMP_HOURS}h, pulled back {FIB_MIN*100:.0f}-{FIB_MAX*100:.0f}% ({PUMP_TF}m candles)",
              f"{on(TREND_PULLBACK)} 📈 Trend pullback: +{TP_MIN_RUN}% in 24h, -{TP_PULL_MIN}-{TP_PULL_MAX}% from high, on support with support below",
              f"{on(SUPPORT_OVERSOLD_BUY)} 🎯 Support + 5m oversold"
              + (" + uptrend" if SUPPORT_NEEDS_UPTREND else "") + (" + support below" if SUPPORT_NEEDS_BACKUP else ""),
@@ -635,6 +639,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
     "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
     "swing6h":  ("scanner", "SWING_6H_MAX",   "skip coins with 6h swing over X% (0 = off)"),
+    "pumptf":   ("scanner", "PUMP_TF",        "Pump pullback candle size in minutes: 5 or 15"),
     "supportbreak": ("paper", "SUPPORT_BREAK_PCT", "Support + oversold: cut if X% under the support (0 = off)"),
 }
 SET_SWITCH = {  # name: (variable, setup)
@@ -683,7 +688,8 @@ def set_command(txt):
         try: val = float(v)
         except ValueError: return f"'{v}' is not a number.", False
         if val < 0 or (k in ("entry", "add", "maxcoins") and val <= 0): return "Value is too low.", False
-        if k in ("maxcoins", "maxadds"): val = int(val)
+        if k in ("maxcoins", "maxadds", "pumptf"): val = int(val)
+        if k == "pumptf" and val not in (5, 15): return "Use /set pumptf 5 or /set pumptf 15", False
         if k == "reserve" and val > 10: return "Reserve can't be more than the 10 SOL wallet.", False
         m, var, what = SET_NUM[k]; setattr(_mod(m), var, val); saved[k] = val
         msg = f"✅ {k} = {val:g} ({what})"
@@ -958,8 +964,8 @@ def _scan():
                 zone = z
                 signals.append((p, [f"trend pullback: ran +{tpb['run']:.0f}%, now -{tpb['pull']:.0f}% from high, on support"], z))
                 row["trend_pb"] = f"-{tpb['pull']:.0f}%"
-        # ---- pump then pull back (15m) ----
-        pb = pump_pullback(dfs["15m"], price) if PUMP_PULLBACK else None
+        # ---- pump then pull back (PUMP_TF candles) ----
+        pb = pump_pullback(dfs["5m"], dfs["15m"], price) if PUMP_PULLBACK else None
         if pb:
             if zone is None: zone = find_support([dfs[tf] for tf in SUPPORT_TFS], price)
             signals.append((p, [f"pump +{pb['pump']:.0f}% → pullback {pb['retr']:.0f}%"], zone))  # paper BUY candidate
