@@ -209,3 +209,92 @@ def lot_main(report=print):
     lines.append("stuck = SOL still in open lots at the end · need = SOL needed if every coin's grid hit its worst point")
     lines.append(f"Took {(time.time()-t0)/60:.1f} min")
     report("\n".join(lines))
+
+
+# ================= ONE-COIN GRID: the whole wallet on one coin, many small layers (/onegrid) =================
+# Each layer buys when price falls to it and sells one gap higher. When every layer is sold, the grid moves up.
+# Every coin is tested on its own, as if it was the only coin you picked. No stop loss.
+ONE_TESTS = [  # (SOL per layer, gap %, layers)
+    (0.633, 3.5, 15), (0.475, 2.25, 20), (0.38, 1.75, 25), (0.475, 5, 20), (0.475, 8, 20),
+]
+BIG_COINS = ["EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",   # WIF
+             "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",   # BONK
+             "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"]   # POPCAT
+
+def seen_tokens():
+    """Coins the bots signalled or traded before, including ones that crashed since. A fairer test than today's trending list."""
+    import json, glob, re
+    out = {"9pxxZhzPLxn8ANm5oYd5zeMMBnW6K6uLWqHTTwGCpump", "ZEZr9GMaP65S7a4mYMmVgxJaQGtkdpxEW4hp3UQpump",    # INSTAR, PEARL
+           "FeR8VBqNRSUD5NtXAj2n3j1dAHkZHfyDktKuLXD4pump", "A18VntAwxRJnEoa4mgwoBxFrLcnBmL3WHZcpB5Zspump",    # jellyjelly, BANTHROPIC
+           "jnBQ9iMRbJDWWTTXQYGy6tsDMb3pqkrvtnC8xMjSRAY", "AGaMrsHMrdAJ6ZdFLQirUtFidMzAL8qufVfaDqnTpump"}     # CLANKER, RATTLE
+    for f in (glob.glob("*.json") + glob.glob(os.path.join("backup", "*.json"))):
+        if "settings" in f: continue
+        try: txt = open(f, encoding="utf-8").read()
+        except Exception: continue
+        if len(txt) < 5_000_000: out |= set(re.findall(r'"([1-9A-HJ-NP-Za-km-z]{32,44})(?=[":])', txt))
+    return out - {"So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"}   # not SOL / USDC
+
+def one_load():
+    if os.path.exists("onegrid_cache.pkl"):
+        try:
+            ts, data = pickle.load(open("onegrid_cache.pkl", "rb"))
+            if time.time() - ts < CACHE_HOURS * 3600 and data: return data
+        except Exception: pass
+    now = {p["baseToken"]["address"]: p for p in bt.universe()}
+    toks = list(dict.fromkeys(BIG_COINS + sorted(seen_tokens()) + list(now)))
+    best = {}
+    for i in range(0, len(toks), 30):
+        for p in s.ds_get(f"{s.DS}/tokens/v1/solana/{','.join(toks[i:i+30])}") or []:
+            k = p["baseToken"]["address"]; vol = (p.get("volume") or {}).get("h24") or 0
+            if k not in toks or (p.get("quoteToken") or {}).get("symbol") not in ("SOL", "WSOL", "USDC"): continue
+            if k not in BIG_COINS and p.get("dexId") not in s.DEXES: continue
+            if k not in best or vol > ((best[k].get("volume") or {}).get("h24") or 0): best[k] = p
+    seen, data = seen_tokens(), []
+    print(f"Downloading 5-minute candles for {len(best)} coins...")
+    for n, (k, p) in enumerate(best.items(), 1):
+        try: d = bt.ohlcv(p["pairAddress"], "minute", 5)
+        except Exception as e: print(" ", p["baseToken"]["symbol"], "error", e); continue
+        born = (p.get("pairCreatedAt") or 0) / 1000
+        d = d[d["t"] >= born + 24 * 3600]              # the bot never buys coins younger than 24h
+        grp = "big" if k in BIG_COINS else "seen" if k in seen else "now"
+        print(f"{n:>3}. {p['baseToken']['symbol']:<12} {len(d)} candles ({grp})")
+        if len(d) >= 100:
+            data.append((p["baseToken"]["symbol"].strip(), grp, (p.get("liquidity") or {}).get("usd") or 0,
+                         d[["t", "o", "h", "l", "c"]].values))
+    pickle.dump((time.time(), data), open("onegrid_cache.pkl", "wb"))
+    return data
+
+def run_one(a, liq, size, gap, layers, slip, sol_usd):
+    fee = FEE_PCT / 100; g = gap / 100
+    cost = min(0.5, size * sol_usd / (max(liq, s.MIN_LIQ) / 2)) + slip / 100
+    val = lambda sp, bp: size * (sp * (1 - cost) * (1 - fee) / (bp * (1 + cost)) * (1 - fee) - 1)
+    top, held, pnl, sells = a[0][4], {0: a[0][0]}, 0.0, 0       # held: {layer: time bought}
+    for t, o, h, l, c in a[1:]:
+        sold = set()
+        for k in list(held):
+            bp = top * (1 - g) ** k
+            if h >= bp / (1 - g): pnl += val(bp / (1 - g), bp); sells += 1; del held[k]; sold.add(k)
+        if not held: top, held = c, {0: t}; continue            # all sold: restart at this candle's close
+        for k in range(layers):
+            if k not in held and k not in sold and l <= top * (1 - g) ** k <= max(o, h): held[k] = t
+    return pnl, sum(val(a[-1][4], top * (1 - g) ** k) for k in held), sells
+
+def one_main(report=print):
+    import statistics as st
+    t0 = time.time(); data = one_load()
+    if not data: report("No coins with candles."); return
+    su = bt.sol_price()
+    L = [f"ONE-COIN GRID · {len(data)} coins, each tested alone · up to 3.5 days · no stop loss · realistic fills"]
+    names = {"seen": "COINS THE BOT SAW BEFORE (crashed ones included)", "now": "TRENDING NOW (looks better than reality)",
+             "big": "BIG COINS"}
+    for grp in ("seen", "now", "big"):
+        X = [x for x in data if x[1] == grp]
+        if not X: continue
+        L += ["", f"== {names[grp]}: {len(X)} ==", f"{'lot':>5}{'gap':>6}{'lay':>4}{'avg':>7}{'mid':>7}{'won':>7}{'worst':>7}"]
+        for size, gap, n in ONE_TESTS:
+            r = {f"{i}{x[0]}": sum(run_one(x[3], x[2], size, gap, n, 0.5 if grp != "big" else 0.2, su)[:2]) for i, x in enumerate(X)}
+            v = list(r.values())
+            L.append(f"{size:>5.2f}{gap:>5g}%{n:>4}{st.mean(v):>+7.2f}{st.median(v):>+7.2f}{str(sum(q > 0 for q in v)) + '/' + str(len(v)):>7}{min(v):>+7.2f}")
+    L += ["", "avg = average SOL result per coin · mid = the typical coin · won = coins that ended in profit",
+          "worst = the worst single coin. Coins still held count at the last price.", f"Took {(time.time()-t0)/60:.1f} min"]
+    report("\n".join(L))

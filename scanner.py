@@ -767,6 +767,19 @@ def handle_command(txt):
         g = grid()
         if not g: return "Could not download the grid bot from GitHub. Try again in 5 minutes."
         return g.command(txt, tg_send, paper_link, check_grid)
+    if txt.startswith("/onegrid"):
+        if _bt_running["on"]: return "🧪 A test is already running, please wait."
+        import threading
+        if "fresh" in txt and os.path.exists("onegrid_cache.pkl"): os.remove("onegrid_cache.pkl")
+        def job():
+            try:
+                import importlib, grid_test; importlib.reload(grid_test)
+                grid_test.one_main(report=lambda t: tg_send("<pre>" + html.escape(t) + "</pre>"))
+            except Exception as e: tg_send(f"One-coin grid test error: {html.escape(str(e))}")
+            finally: _bt_running["on"] = False
+        _bt_running["on"] = True
+        threading.Thread(target=job, daemon=True).start()
+        return "🧪 One-coin grid test started on this PC. The first run downloads candles and can take 30 min or more. Results will be sent here."
     if txt.startswith("/lotgrid"):
         if _bt_running["on"]: return "🧪 A test is already running, please wait."
         import threading
