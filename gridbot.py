@@ -106,7 +106,7 @@ def report():
             v = _value(o)
             L.append(f"• {html.escape(o['sym'])}: {o['lots']}/{MAX_LOTS} lots · {(v / o['sol_in'] - 1) * 100:+.1f}% · "
                      f"{v - o['sol_in']:+.3f} SOL · {(time.time()-o['opened'])/3600:.0f}h")
-        L += ["", f"Rules: {LOT_SOL:g} SOL lots · buy every -{STEP_PCT}% · sell all at +{TP_PCT}% over average · no stop loss"]
+        L += ["", f"Rules: {LOT_SOL:g} SOL lots · buy every -{STEP_PCT}% · sell all at +{TP_PCT}% over average · no stop loss · skips wild coins"]
         return "\n".join(L)
 
 def command(txt, send, link, fetch):

@@ -519,6 +519,16 @@ def check_grid(pairs=None):
         g.check({p["baseToken"]["address"]: _px(p) for p in pairs if p["pairAddress"] in want}, tg_send, paper_link, MIN_LIQ)
     except Exception as e: print("GRID error:", type(e).__name__, e)
 
+def open_grid(calm):
+    """Grid bot: start on new coins after a scan. Same filters as the main bot, including 'skip wild coins'."""
+    if not PAPER_TRADING: return
+    try:
+        g, sk = grid(), _load_skips()
+        fresh = {p["pairAddress"]: p for p in ds_pairs([p["pairAddress"] for p in calm])} if g and calm else {}
+        if g: g.open_new([fresh[p["pairAddress"]] for p in calm if p["pairAddress"] in fresh and passes(fresh[p["pairAddress"]])],
+                         _px, lambda b: is_skipped(b, sk), rug_ok)
+    except Exception as e: print("GRID error:", type(e).__name__, e)
+
 def grid_pairs():
     try: g = grid(); return g.pairs() if g else []
     except Exception as e: print("GRID error:", type(e).__name__, e); return []
@@ -883,11 +893,7 @@ def _scan():
     t0 = time.time()
     cands = get_candidates()
     print(f"[{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M:%S}] {len(cands)} coins passed filters")
-    if PAPER_TRADING:
-        try:
-            g, sk = grid(), _load_skips()
-            if g: g.open_new(cands, _px, lambda b: is_skipped(b, sk), rug_ok)
-        except Exception as e: print("GRID error:", type(e).__name__, e)
+    calm = []                                          # coins the grid bot may start on (see open_grid)
     table, n_sent, signals = [], 0, []
     if SCANS: SCANS[-1]["coins"] = len(cands)
     for p in cands:
@@ -916,6 +922,8 @@ def _scan():
             dfs[tf] = candles(p["pairAddress"], tf)
             res[tf] = analyze(dfs[tf])
         if SCANS and not len(dfs["5m"]): SCANS[-1]["nochart"] += 1
+        sw6 = swing_6h(dfs)
+        if sw6 > 0 and not (SWING_6H_MAX and sw6 > SWING_6H_MAX): calm.append(p)   # no chart or wild coin: not for the grid
         os_tfs = [tf for tf, a in res.items() if a and a["oversold"]]   # oversold on 5m / 15m / 1h
         ok = bool(os_tfs)
         dip = h1 <= -DIP_MIN_PCT if DIP_BUY else False
@@ -1024,6 +1032,7 @@ def _scan():
     save_state(last_alert, last_price)
     if PAPER_TRADING:
         run_paper(cands, signals)
+        open_grid(calm)
     print(f"Sent {n_sent} signal(s) · scan took {time.time()-t0:.0f}s")
 
 if __name__ == "__main__":
