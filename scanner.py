@@ -608,13 +608,13 @@ def _run_backtest_job():
                 if rr != real: continue
                 lines.append(f"<b>{html.escape(pname)}</b>\n   P&L {r['pnl']:+.2f} · win {r['wins']/max(1,r['trades'])*100:.0f}% "
                              f"({r['trades']}) · cuts {r['sl']} · max drop {-r['dd']:+.2f} · days {r['green']}/{r['red']}")
-        use = [x for x in rows if x[0] == (True in bt.COST_TESTS) and x[2]["pnl"] > 0]
+        use = [x for x in rows if x[0] == (True in bt.COST_TESTS) and x[2]["pnl"] > 0 and "| best" not in x[1]]   # never pick a best-case row
         if use:
             score = lambda r: r["pnl"] / max(0.5, r["dd"]) + r["wins"] / max(1, r["trades"])
             best = max(use, key=lambda x: score(x[2]))
             lines += ["", f"⭐ <b>Steadiest profitable:</b> {html.escape(best[1])}"]
         else:
-            lines += ["", "⚠️ No risk profile was profitable with realistic fills."]
+            lines += ["", "⚠️ No setting was profitable in the worst case."]
         tg_send("\n".join(lines)[:4000])
     except Exception as e:
         traceback.print_exc(); tg_send(f"🧪 Backtest error: {e}")

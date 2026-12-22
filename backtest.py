@@ -53,18 +53,23 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 _BASE = {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
          "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "COOL_LOSS": True}
 # Support retest coins are also cut when a 5m candle closes ZONE_BREAK% under their support zone
-PROFILES = [("support cut 3% under zone", {**_BASE, "ZONE_BREAK": 3}),
-            ("support cut 5% under zone", {**_BASE, "ZONE_BREAK": 5}),
-            ("no support cut (before)",   {**_BASE, "ZONE_BREAK": 0})]
+# Each setting is tested twice. "worst" = sudden pumps sell at +5% only. "best" = sudden pumps sell 3% below the exact
+# top of every 5m candle, which nobody can do live. The real result is somewhere in between.
+_W = {**_BASE, "ZONE_BREAK": 3, "PUMP": {"OFF": True}}
+_B = {**_BASE, "ZONE_BREAK": 3}
+PROFILES = [("2 adds, cut -1 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 1.0}),
+            ("2 adds, cut -1 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 1.0}),
+            ("2 adds, cut -2 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 2.0}),
+            ("2 adds, cut -2 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 2.0}),
+            ("5 adds, cut -2 | worst", {**_W, "MAX_ADDS": 5, "SL_SOL": 2.0}),
+            ("5 adds, cut -2 | best",  {**_B, "MAX_ADDS": 5, "SL_SOL": 2.0})]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
 EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPORT",)]
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
-    ("dip+pump+sudden+support", ["DIP_1H", "PUMP_PULLBACK", "SUDDEN_DROP", "SUPPORT_UPTREND"]),
     ("1h dip + pump pullback",  ["DIP_1H", "PUMP_PULLBACK"]),
-    ("old 5 setups",            ["SUDDEN_DROP", "DIP_1H", "PUMP_PULLBACK", "TREND_PULLBACK", "SUPPORT_UPTREND"]),
 ]
 
 COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
@@ -374,6 +379,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             pos = open_[ci]; d5 = data[ci][1]
             o, h, l, c = (d5[x].iloc[ri] for x in ("o", "h", "l", "c"))
             pos["now"] = c
+            n_adds = pos["adds"]
             while pos["adds"] < R["MAX_ADDS"] and l <= pos["last"] * (1 - R["STEP_PCT"] / 100) and cash >= R["ADD_SOL"]:
                 pos.setdefault("lots", []).append((pos["last"], t))   # level the add was made from
                 pos["last"] *= 1 - R["STEP_PCT"] / 100
@@ -381,6 +387,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                 pos["tokens"] += tk; pos["lots"][-1] = (pos["last"], t, tk, pos["lots"][-1][0])
                 pos["sol_in"] += R["ADD_SOL"]
                 pos["adds"] += 1; cash -= R["ADD_SOL"]
+            if pos["adds"] > n_adds: h = c   # bought more in this candle: its high may have come first
             up = R.get("SCALE_OUT")                  # sell back the last add when price is UP% above where it was bought
             while up and len(pos.get("lots") or []) > R.get("KEEP_ADDS", 0) and pos["lots"][-1][1] < t and h >= pos["lots"][-1][0] * (1 + up / 100):
                 lp, lt, tk, prev = pos["lots"].pop()
@@ -507,7 +514,7 @@ def main():
                     f"{r['wins']/max(1,r['trades'])*100:>5.0f}%{r['sl']:>4}{str(r['green'])+'/'+str(r['red']):>16}"
                     f"{r['stopped']:>16}{r['target']:>13}{-r['dd']:>+10.2f}{r['pumps']:>12}{r['best']:>+12.2f}")
         use = [x for x in ranking if x[0] == (True in COST_TESTS)]
-        steady = [x for x in use if x[2]["pnl"] > 0]
+        steady = [x for x in use if x[2]["pnl"] > 0 and "| best" not in x[1]]   # never pick a best-case row
         if steady:
             score = lambda r: r["pnl"] / max(0.5, r["dd"]) + (r["wins"] / max(1, r["trades"]))
             best = max(steady, key=lambda x: score(x[2]))
