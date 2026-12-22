@@ -490,12 +490,46 @@ def _px(p):
 def paper_link(pair, tok):
     return f"<a href='https://dexscreener.com/solana/{pair}'>DexScreener</a> · <code>{tok}</code>"
 
+_grid_retry = 0
+def grid():
+    """The grid paper bot (gridbot.py), or None. Downloads the file once if /update didn't know about it yet."""
+    global _grid_retry
+    if not os.path.exists("gridbot.py"):
+        if time.time() < _grid_retry: return None
+        _grid_retry = time.time() + 300
+        try:
+            r = requests.get("https://raw.githubusercontent.com/jykc16/Memecoin_scanner/main/gridbot.py", timeout=30)
+            r.raise_for_status(); compile(r.text, "gridbot.py", "exec")
+            open("gridbot.py", "w", encoding="utf-8", newline="\n").write(r.text)
+        except Exception as e: print("Could not get gridbot.py:", e); return None
+    import gridbot
+    return gridbot
+
+def check_grid(pairs=None):
+    """Grid bot: sell at target / add lots. A problem here never stops the main bot."""
+    try:
+        g = grid()
+        want = set(g.pairs()) if g else set()
+        if not want: return
+        if pairs is None: pairs = ds_pairs(list(want))
+        g.check({p["baseToken"]["address"]: _px(p) for p in pairs if p["pairAddress"] in want}, tg_send, paper_link, MIN_LIQ)
+    except Exception as e: print("GRID error:", type(e).__name__, e)
+
+def grid_pairs():
+    try: g = grid(); return g.pairs() if g else []
+    except Exception as e: print("GRID error:", type(e).__name__, e); return []
+
 def check_open_positions():
     """Fast check of coins the paper wallet holds: TP / add / stop loss, using DexScreener prices only."""
     import paper
     held = paper._load()["open"]
+    mine = {o["pair"] for o in held.values()}
+    both = list(mine | set(grid_pairs()))              # one price request for both bots
+    if not both: return 0
+    got = ds_pairs(both)
+    check_grid(got)
     if not held: return 0
-    pairs = ds_pairs([o["pair"] for o in held.values()])
+    pairs = [p for p in got if p["pairAddress"] in mine]
     prices = {p["baseToken"]["address"]: _px(p) for p in pairs}
     active = {p["baseToken"]["address"] for p in pairs if passes(p)}
     paper.update([], prices, tg_send, paper_link, active)
@@ -713,6 +747,10 @@ def handle_command(txt):
         return msg
     if txt.startswith("/setups") or txt.startswith("/setup"):
         return setups_text()
+    if txt.split()[0] in ("/gridpnl", "/gridoff", "/gridon", "/gridclose"):
+        g = grid()
+        if not g: return "Could not download the grid bot from GitHub. Try again in 5 minutes."
+        return g.command(txt, tg_send, paper_link, check_grid)
     if txt.startswith("/lotgrid"):
         if _bt_running["on"]: return "🧪 A test is already running, please wait."
         import threading
@@ -839,6 +877,11 @@ def _scan():
     t0 = time.time()
     cands = get_candidates()
     print(f"[{datetime.now(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M:%S}] {len(cands)} coins passed filters")
+    if PAPER_TRADING:
+        try:
+            g, sk = grid(), _load_skips()
+            if g: g.open_new(cands, _px, lambda b: is_skipped(b, sk), rug_ok)
+        except Exception as e: print("GRID error:", type(e).__name__, e)
     table, n_sent, signals = [], 0, []
     if SCANS: SCANS[-1]["coins"] = len(cands)
     for p in cands:

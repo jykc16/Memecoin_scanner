@@ -177,6 +177,8 @@ def run_lots(c, size, step, tp, maxlots, slip, sol_usd):
         if not lots: last = None
         if last is None:                     # start (or restart) the grid with one lot at this price
             lots.append((cl, t)); last = cl
+            peak_lots = max(peak_lots, 1)
+            continue                         # bought at this candle's close: its low already happened, so no adds yet
         while len(lots) < maxlots and l <= last * (1 - step / 100):
             last *= 1 - step / 100; lots.append((last, t))
         peak_lots = max(peak_lots, len(lots))

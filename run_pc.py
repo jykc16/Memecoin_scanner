@@ -100,6 +100,7 @@ def check_commands(wait=0):
                             "/skip NAME or ADDRESS - never buy a coin · /unskip · /skips\n"
                             "/settings - see settings · /set NAME VALUE - change one (e.g. /set reserve 3)\n"
                             "/backtest - run the backtest · /gridtest - grid scalping test\n/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
+                            "/gridpnl - grid paper bot result · /gridoff · /gridon · /gridclose SYMBOL\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
         elif txt.startswith("/"):                  # newer commands live in scanner.py (no run_pc.py update needed)
             try:
@@ -108,7 +109,7 @@ def check_commands(wait=0):
             except Exception as e: scanner.tg_send(f"Error: {e}")
 
 GITHUB_RAW = "https://raw.githubusercontent.com/jykc16/Memecoin_scanner/main/"
-UPDATE_FILES = ["scanner.py", "paper.py", "backtest.py", "grid_test.py", "run_pc.py"]
+UPDATE_FILES = ["scanner.py", "paper.py", "backtest.py", "grid_test.py", "gridbot.py", "run_pc.py"]
 
 def self_update():
     """/update: download the newest bot files from GitHub, keep a backup, then restart.
@@ -158,6 +159,7 @@ check_commands()            # skip old messages sent while the scanner was off
 try:                        # show /pnl in the bot's menu button
     requests.post(f"https://api.telegram.org/bot{TG_TOKEN}/setMyCommands", timeout=15,
                   json={"commands": [{"command": "pnl", "description": "Paper trading P&L summary"},
+                                     {"command": "gridpnl", "description": "Grid paper bot result"},
                                      {"command": "history", "description": "Coins holding now + last trades"},
                                      {"command": "setups", "description": "Buy setups and rules in use now"},
                                      {"command": "why", "description": "Why the bot is not buying now"},
