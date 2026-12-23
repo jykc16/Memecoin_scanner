@@ -7,6 +7,7 @@
 # ============================================================================
 SETUPS = [
     "SUPPORT_UPTREND",   # Support + 5m oversold + uptrend (EMA21 > EMA50)
+    "LADDER",            # Support ladder: buy at support 1, 2 and the final one, cut 3% under the final
     "SUPPORT_RETEST",    # pumped above an old high, pulled back to it (now support), 5m oversold. Cut if it breaks
     "SUPPORT_BACKUP",    # Support + 5m oversold + another support below (CURRENT bot)
     "SUPPORT_PLAIN",     # Support + 5m oversold, no extra filter (original)
@@ -60,9 +61,7 @@ _B = {**_BASE, "ZONE_BREAK": 3}
 PROFILES = [("2 adds, cut -1 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 1.0}),
             ("2 adds, cut -1 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 1.0}),
             ("2 adds, cut -2 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 2.0}),
-            ("2 adds, cut -2 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 2.0}),
-            ("5 adds, cut -2 | worst", {**_W, "MAX_ADDS": 5, "SL_SOL": 2.0}),
-            ("5 adds, cut -2 | best",  {**_B, "MAX_ADDS": 5, "SL_SOL": 2.0})]
+            ("2 adds, cut -2 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 2.0})]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
@@ -70,6 +69,8 @@ EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPO
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
     ("1h dip + pump pullback",  ["DIP_1H", "PUMP_PULLBACK"]),
+    ("dip + pump + ladder",     ["DIP_1H", "PUMP_PULLBACK", "LADDER"]),
+    ("ladder only",             ["LADDER"]),
 ]
 
 COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
@@ -94,6 +95,7 @@ import scanner as s
 
 NAMES = {
     "SUPPORT_UPTREND": "Support + oversold + uptrend",
+    "LADDER":          "Support ladder",
     "SUPPORT_RETEST":  "Support retest (cut if broken)",
     "SUPPORT_BACKUP":  "Support + oversold + not last support",
     "SUPPORT_PLAIN":   "Support + oversold (original)",
@@ -190,10 +192,13 @@ def signals(d5, d15, d1h):
             if z and z.get("below"): out["TREND_PULLBACK"].append(i)
         if "PUMP_PULLBACK" in want and s.pump_pullback(d5.iloc[max(0, i - 99):i + 1], a15, price):
             out["PUMP_PULLBACK"].append(i)
-        if want & {"DIP_1H", "BIG_DROP_1H"} and i >= 12:
+        if want & {"DIP_1H", "BIG_DROP_1H", "LADDER"} and i >= 12:
             h1 = (price / d5["c"].iloc[i - 12] - 1) * 100
             if "DIP_1H" in want and -s.DIP_MAX_PCT <= h1 <= -s.DIP_MIN_PCT and (up() or zone()):
                 out["DIP_1H"].append(i)
+            if "LADDER" in want and h1 <= -s.LADDER_DROP:
+                lad = s.support_ladder(a15, a1h, price)
+                if lad: out["LADDER"].append(i); out.setdefault("_lad", {})[i] = [x for x in (lad["s2"], lad["final"]) if x]
             if "BIG_DROP_1H" in want and h1 < -s.DIP_MAX_PCT and zone():
                 out["BIG_DROP_1H"].append(i)
         if "SUDDEN_DROP" in want and s.sudden_drop(d5.iloc[:i + 1], price) is not None and (up() or zone()):
@@ -380,7 +385,11 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             o, h, l, c = (d5[x].iloc[ri] for x in ("o", "h", "l", "c"))
             pos["now"] = c
             n_adds = pos["adds"]
-            while pos["adds"] < R["MAX_ADDS"] and l <= pos["last"] * (1 - R["STEP_PCT"] / 100) and cash >= R["ADD_SOL"]:
+            while pos.get("lad") and l <= pos["lad"][0] and cash >= R["ADD_SOL"]:      # ladder: add at its support lines
+                px = pos["lad"].pop(0)
+                pos["tokens"] += R["ADD_SOL"] * (1 - fee) / (px * (1 + cost(ci, R["ADD_SOL"])))
+                pos["sol_in"] += R["ADD_SOL"]; pos["adds"] += 1; cash -= R["ADD_SOL"]
+            while pos["setup"] != "LADDER" and pos["adds"] < R["MAX_ADDS"] and l <= pos["last"] * (1 - R["STEP_PCT"] / 100) and cash >= R["ADD_SOL"]:
                 pos.setdefault("lots", []).append((pos["last"], t))   # level the add was made from
                 pos["last"] *= 1 - R["STEP_PCT"] / 100
                 tk = R["ADD_SOL"] * (1 - fee) / (pos["last"] * (1 + cost(ci, R["ADD_SOL"])))
@@ -431,6 +440,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
             p_mc = R["MC_CUT"] * c_last / mc_now if R.get("MC_CUT") and mc_now and c_last else 0
             p_sl = (pos["sol_in"] - R["SL_SOL"]) / (pos["tokens"] * (1 - fee)) if R["SL_SOL"] else 0
             p_cut = pos["first"] * (1 - R["CUT_PCT"] / 100) if R.get("CUT_PCT") else 0
+            if pos["setup"] == "LADDER": p_cut = pos["fin"] * 0.97       # 3% under the final support
             lvl = max(p_sl, p_mc, p_cut)                 # whichever cut is hit first (highest price)
             if lvl and l <= lvl: fill, kind = min(o, lvl), "SL"
             elif R.get("ZONE_BREAK") and pos.get("zlo") and c < pos["zlo"] * (1 - R.get("ZONE_BREAK", 3) / 100):
@@ -475,6 +485,7 @@ def wallet_test(data, sigs, loss_limit, sl_sol=None, runner=False, bleed=False, 
                              "sol_in": R["ENTRY_SOL"], "last": px, "first": px, "t0": t,
                              "adds": 0, "peak": -999, "setup": x, "now": px,
                              "zlo": sigs[ci].get("_zlo", {}).get(ri) if x in ("SUPPORT_RETEST", "SUPPORT_UPTREND") else None}
+                if x == "LADDER": open_[ci]["lad"] = list(sigs[ci]["_lad"][ri]); open_[ci]["fin"] = open_[ci]["lad"][-1]
                 cash -= R["ENTRY_SOL"]
         eq = cash + sum(p["tokens"] * p["now"] * (1 - fee) for p in open_.values())
         peak_eq = max(peak_eq, eq); max_dd = max(max_dd, peak_eq - eq)

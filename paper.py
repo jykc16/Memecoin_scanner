@@ -13,6 +13,7 @@ DCA_STEP_PCT  = 10      # add again after every 10% drop from the last buy price
 MAX_ADDS      = 5       # max average-down buys per coin (limited by the 6 SOL reserve)
 TP_FIXED      = True    # True = sell as soon as the coin is +TP_MIN_PCT (sudden pumps of +10% go to pump mode)
 SUPPORT_BREAK_PCT = 3   # Support + oversold coins: cut at once if price falls 3% under the support zone (0 = off)
+LADDER_BREAK_PCT  = 3   # Support ladder coins: cut when price falls 3% under the final support
 TP_MIN_PCT    = 5       # fixed take-profit: +5% over average price
 TP_TRAIL_AFTER = 0      # 0 = sell at +5%. e.g. 3 = after +5%, hold and sell 3% below the peak (never under +5%)
 TP_MAX_PCT    = 10      # (only used when TP_FIXED = False: trailing zone +5..+10%)
@@ -220,6 +221,7 @@ def _summary(st):
 def _setup_name(tfs):
     t = " ".join(tfs)
     if "bleed dip" in t: return "Bleed dip on support"
+    if "ladder" in t: return "Support ladder"
     if "scalp" in t: return "Scalp"
     if "trend pullback" in t: return "Trend pullback"
     if "pump" in t: return "Pump pullback"
@@ -369,6 +371,8 @@ def _update(signals, prices, send, link, active=None):
         out = _sell_out(pos, price)
         mc_cut = bool(MC_CUT_USD and pos.get("mc") and pos["mc"] < MC_CUT_USD)
         zone_cut = bool(SUPPORT_BREAK_PCT and pos.get("zlo") and price < pos["zlo"] * (1 - SUPPORT_BREAK_PCT / 100))
+        if pos.get("setup") == "Support ladder" and pos.get("zlo"):
+            zone_cut = price < pos["zlo"] * (1 - LADDER_BREAK_PCT / 100)
         stop = (bool(STOP_LOSS_SOL) and out - pos["sol_in"] <= -STOP_LOSS_SOL) or mc_cut or zone_cut
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
                    and out - pos["sol_in"] >= 0)
@@ -393,6 +397,14 @@ def _update(signals, prices, send, link, active=None):
             continue
         drop = (price / pos["last_buy"] - 1) * 100
         still_active = active is None or tok in active        # no averaging down into a dead/rugged coin
+        if pos.get("setup") == "Support ladder":              # adds only at its own support lines, never every -10%
+            if pos.get("ladder") and price <= pos["ladder"][0] * 1.005 and still_active and st["cash"] >= ADD_SOL:
+                line = pos["ladder"].pop(0)
+                _buy(pos, price, ADD_SOL); pos["adds"] += 1; pos["peak"] = -999; st["cash"] -= ADD_SOL
+                send(f"➕ <b>PAPER ADD</b> {html.escape(pos['sym'])}  at {'support 2' if pos['ladder'] else 'the final support'} ${line:.8g}\n"
+                     f"{ADD_SOL:g} SOL · total in {pos['sol_in']:.1f} SOL · avg ${pos['avg']:.8g}\n"
+                     f"Cut under ${pos['zlo'] * (1 - LADDER_BREAK_PCT / 100):.8g}\n{link(pair, tok)}")
+            continue
         if drop <= -DCA_STEP_PCT and not still_active and not pos.get("warned_inactive"):
             pos["warned_inactive"] = True
             print(f"⏸ <b>PAPER</b> {html.escape(pos['sym'])} no longer active (low volume/liquidity) · "
@@ -455,6 +467,8 @@ def _update(signals, prices, send, link, active=None):
                "setup": _setup_name(tfs), "fp": fp,
                "zlo": zone["low"] if zone and _setup_name(tfs) == "Support + oversold" else None,
                "liq": (p.get("liquidity") or {}).get("usd"), "sol_usd": _sol_usd(p)}
+        if pos["setup"] == "Support ladder":
+            pos["ladder"] = list(zone["ladder"]); pos["zlo"] = pos["ladder"][-1]
         _buy(pos, price, size)
         st["cash"] -= size
         st["open"][tok] = pos
@@ -463,6 +477,9 @@ def _update(signals, prices, send, link, active=None):
                  else (f"TP +{TP_MIN_PCT}% (sudden pump +{RUNNER_START}%: no limit)" if TP_FIXED else f"TP +{TP_MIN_PCT}–{TP_MAX_PCT}%")
                       + f" · add every −{DCA_STEP_PCT}% · "
                       + (f"SL −{STOP_LOSS_SOL:g} SOL" if STOP_LOSS_SOL else f"cut if MC under ${MC_CUT_USD/1000:.0f}K"))
+        if pos["setup"] == "Support ladder":
+            rules = (f"TP +{TP_MIN_PCT}% · buy again at " + " and ".join(f"${x:.8g}" for x in pos["ladder"])
+                     + f" · cut under ${pos['zlo'] * (1 - LADDER_BREAK_PCT / 100):.8g}")
         title = "⚡ <b>SCALP BUY</b>" if pos["setup"] == "Scalp" else "🧪 <b>PAPER BUY</b>"
         send(f"{title} {html.escape(pos['sym'])}  {size:g} SOL @ ${price:.8g}"
              + (f" (impact+slip {pos.get('impact_pct', 0):.1f}%)" if REALISTIC else "") + "\n"

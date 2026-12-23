@@ -396,6 +396,29 @@ def find_support(dfs, price):
         best["below"] = max(below, key=lambda z: z["high"]) if below else None
     return best
 
+LADDER          = False  # Support ladder setup (/set ladder on)
+LADDER_DROP     = 5      # price must be down at least 5% in the last hour
+LADDER_LEG      = 15     # the coin must have run up 15%+ from the final support before pulling back
+LADDER_MIN_ROOM = 6      # final support must be 6-30% under support 1
+LADDER_MAX_ROOM = 30
+
+def support_ladder(df15, df1h, price):
+    """Pulled back onto support 1, with a support 2 under it and a final support (the low where the last run-up started).
+    Returns {"s1", "s2" (or None), "final"} or None."""
+    if df15 is None or len(df15) < 60 or price <= 0: return None
+    d = df15.iloc[-96:]                                    # last 24 hours
+    lo, hi = d["l"].astype(float).values, d["h"].astype(float).values
+    i = int(lo.argmin()); final = float(lo[i])
+    if final <= 0 or i > len(lo) - 8 or (hi[i:].max() / final - 1) * 100 < LADDER_LEG: return None   # needs low first, then a run-up
+    lv = [(float(x), w) for df in (df15, df1h) if df is not None and len(df) > 2 * PIVOT_N + 5 for x, w, _ in _pivots(df)]
+    near = [x for x, _ in lv if x * 0.98 <= price <= x * 1.015]
+    s1 = max(near, key=lambda x: (sum(w for y, w in lv if abs(y / x - 1) <= 0.015), -abs(price / x - 1)), default=None)
+    if s1 is None or sum(w for y, w in lv if abs(y / s1 - 1) <= 0.015) < 2: return None               # touched once only
+    room = (1 - final / s1) * 100
+    if not LADDER_MIN_ROOM <= room <= LADDER_MAX_ROOM: return None
+    mid = [x for x, _ in lv if final * 1.03 <= x <= s1 * 0.975]
+    return {"s1": s1, "s2": max(mid) if mid else None, "final": final}
+
 def support_text(z):
     kind = "old high → support" if z["kind"] == "flip" else f"{z['touches']} bounces"
     b = z.get("below")
@@ -569,6 +592,7 @@ def setups_text():
              f"{on(TREND_PULLBACK)} 📈 Trend pullback: +{TP_MIN_RUN}% in 24h, -{TP_PULL_MIN}-{TP_PULL_MAX}% from high, on support with support below",
              f"{on(SUPPORT_OVERSOLD_BUY)} 🎯 Support + 5m oversold"
              + (" + uptrend" if SUPPORT_NEEDS_UPTREND else "") + (" + support below" if SUPPORT_NEEDS_BACKUP else ""),
+             f"{on(LADDER)} 🪜 Support ladder: 1h drop {LADDER_DROP:g}%+ onto support, buy again at the next supports, cut {P.LADDER_BREAK_PCT:g}% under the last",
              f"{on(SCALP)} ⚡ Scalp",
              f"{on(BLEED_FILTER and BLEED_SUPPORT_BUY)} 🩸 Bleed dip on support: bleeding coin, 5m oversold, on support with support below", "",
              "<b>Filters</b>",
@@ -649,6 +673,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
     "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
     "swing6h":  ("scanner", "SWING_6H_MAX",   "skip coins with 6h swing over X% (0 = off)"),
+    "ladderdrop": ("scanner", "LADDER_DROP",  "Support ladder: 1h drop of at least X%"),
     "pumptf":   ("scanner", "PUMP_TF",        "Pump pullback candle size in minutes: 5 or 15"),
     "supportbreak": ("paper", "SUPPORT_BREAK_PCT", "Support + oversold: cut if X% under the support (0 = off)"),
 }
@@ -658,6 +683,7 @@ SET_SWITCH = {  # name: (variable, setup)
     "pump":    ("PUMP_PULLBACK",        "Pump pullback"),
     "trend":   ("TREND_PULLBACK",       "Trend pullback"),
     "support": ("SUPPORT_OVERSOLD_BUY", "Support + oversold"),
+    "ladder":  ("LADDER",               "Support ladder"),
 }
 
 def _mod(name):
@@ -998,6 +1024,11 @@ def _scan():
                         + (support_text(zone) + "\n" if zone else "")
                         + f"<code>{tok}</code>\n<a href='https://dexscreener.com/solana/{p['pairAddress']}'>DexScreener</a>")
                 last_alert[tok + ":pump"] = time.time(); n_sent += 1
+        # ---- support ladder: buy at each support, cut under the last one ----
+        lad = support_ladder(dfs["15m"], dfs["1h"], price) if LADDER and h1 <= -LADDER_DROP else None
+        if lad:
+            signals.append((p, [f"support ladder: 1h {h1:.0f}%"],
+                            {"low": lad["s1"], "high": lad["s1"], "ladder": [x for x in (lad["s2"], lad["final"]) if x]}))
         row["setup"] = " ".join(x for x, y in (("SUDDEN", sd is not None), ("PUMP-PB", pb)) if y) or "-"
         # ---- support + 5m oversold (must stay above the bleeding filter and fingerprint below) ----
         if ok and "5m" in os_tfs and (zone or not BUY_NEEDS_SUPPORT):
