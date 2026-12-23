@@ -7,6 +7,7 @@
 # ============================================================================
 SETUPS = [
     "SUPPORT_UPTREND",   # Support + 5m oversold + uptrend (EMA21 > EMA50)
+    "DIP_SMALL",         # 1h drop 5-10%, uptrend only (EMA21 above EMA50, EMA50 rising)
     "LADDER",            # Support ladder: buy at support 1, 2 and the final one, cut 3% under the final
     "SUPPORT_RETEST",    # pumped above an old high, pulled back to it (now support), 5m oversold. Cut if it breaks
     "SUPPORT_BACKUP",    # Support + 5m oversold + another support below (CURRENT bot)
@@ -69,6 +70,8 @@ EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPO
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
     ("1h dip + pump pullback",  ["DIP_1H", "PUMP_PULLBACK"]),
+    ("dip + pump + 5-10% dip",  ["DIP_1H", "PUMP_PULLBACK", "DIP_SMALL"]),
+    ("5-10% dip only",          ["DIP_SMALL"]),
     ("dip + pump + ladder",     ["DIP_1H", "PUMP_PULLBACK", "LADDER"]),
     ("ladder only",             ["LADDER"]),
 ]
@@ -95,6 +98,7 @@ import scanner as s
 
 NAMES = {
     "SUPPORT_UPTREND": "Support + oversold + uptrend",
+    "DIP_SMALL":       "1h dip 5-10% + uptrend",
     "LADDER":          "Support ladder",
     "SUPPORT_RETEST":  "Support retest (cut if broken)",
     "SUPPORT_BACKUP":  "Support + oversold + not last support",
@@ -192,10 +196,11 @@ def signals(d5, d15, d1h):
             if z and z.get("below"): out["TREND_PULLBACK"].append(i)
         if "PUMP_PULLBACK" in want and s.pump_pullback(d5.iloc[max(0, i - 99):i + 1], a15, price):
             out["PUMP_PULLBACK"].append(i)
-        if want & {"DIP_1H", "BIG_DROP_1H", "LADDER"} and i >= 12:
+        if want & {"DIP_1H", "BIG_DROP_1H", "LADDER", "DIP_SMALL"} and i >= 12:
             h1 = (price / d5["c"].iloc[i - 12] - 1) * 100
             if "DIP_1H" in want and -s.DIP_MAX_PCT <= h1 <= -s.DIP_MIN_PCT and (up() or zone()):
                 out["DIP_1H"].append(i)
+            if "DIP_SMALL" in want and -s.DIP_MIN_PCT < h1 <= -5 and up(): out["DIP_SMALL"].append(i)
             if "LADDER" in want and h1 <= -s.LADDER_DROP:
                 lad = s.support_ladder(a15, a1h, price)
                 if lad: out["LADDER"].append(i); out.setdefault("_lad", {})[i] = [x for x in (lad["s2"], lad["final"]) if x]
