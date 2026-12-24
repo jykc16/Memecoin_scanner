@@ -38,6 +38,7 @@ RUNNER_JUMP    = 6      # "sudden" = price up 6%+ within the last ~5 minutes...
 RUNNER_START   = 5      # ...when it reaches the +5% take-profit
 RUNNER_MAX     = 0      # 0 = no upper limit
 RUNNER_TRAIL   = 3      # sell when price drops 3% from its peak (checked every second)...
+RUNNER_HALF    = 0      # sell this % of the coin at once when a sudden pump starts, let the rest ride. 0 = off, 50 = half
 RUNNER_FLOOR   = 5      # ...but never below +5%
 RUNNER_TARGET  = 30     # (only used when RUNNER_TRAIL = 0: old rules)
 RUNNER_GIVEBACK = 25    # (only used when RUNNER_TRAIL = 0: old rules)
@@ -72,6 +73,15 @@ def _save(st):
 def _t(ts):
     return datetime.fromtimestamp(ts, MYT).strftime("%Y-%m-%d %H:%M")
 
+def _sold_part(pos):
+    """(profit already taken, SOL that part cost, its gain %) when some was sold at the start of a pump."""
+    return pos.get("part", 0.0), pos.get("part_sol", 0.0), pos.get("part_gain", 0.0)
+
+def _final(pos, out, gain):
+    """Result of the whole coin, including a part sold earlier: (pnl, SOL in, gain %)."""
+    part, psol, pgain = _sold_part(pos); tot = pos["sol_in"] + psol
+    return out - pos["sol_in"] + part, tot, (gain * pos["sol_in"] + pgain * psol) / tot
+
 def close_positions(prices, send, link, which=None):
     """Manually sell open paper coins at the current price. which=None closes all, else a symbol."""
     with _lock:
@@ -80,8 +90,8 @@ def close_positions(prices, send, link, which=None):
             if which and pos["sym"].lower() != which.lower(): continue
             price = (prices.get(tok) or (pos.get("now") or pos["last_buy"], pos["pair"]))[0] or pos.get("now") or pos["last_buy"]
             out = _sell_out(pos, price)
-            pnl = out - pos["sol_in"]
             gain = (price * (1 - FEE_PCT / 100) / pos["avg"] - 1) * 100
+            pnl, pos["sol_in"], gain = _final(pos, out, gain)
             st["cash"] += out
             st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
                                  "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "MANUAL",
@@ -147,7 +157,7 @@ def report(st=None):
     for o in st["open"].values():
         now_px = o.get("now") or o["last_buy"]
         val = o["tokens"] * now_px * (1 - FEE_PCT / 100)
-        unreal += val - o["sol_in"]
+        unreal += val - o["sol_in"] + o.get("part", 0)
         lines.append(f"• {html.escape(o['sym'])}: {o['sol_in']:.1f} SOL in · {o['adds']} adds · "
                      f"{(val / o['sol_in'] - 1) * 100:+.1f}% · {(now - o['opened']) / 3600:.0f}h")
     if not st["open"]: lines.append("none")
@@ -319,15 +329,24 @@ def _update(signals, prices, send, link, active=None):
         if (RUNNER and not pos.get("runner") and gain >= RUNNER_START
                 and price / min(x[1] for x in hist) - 1 >= RUNNER_JUMP / 100):
             pos["runner"] = True; pos["rpeak"] = gain
+            sold = ""
+            if RUNNER_HALF:                                # lock in part of the profit now, let the rest ride
+                f = min(RUNNER_HALF, 95) / 100
+                chunk = {**pos, "tokens": pos["tokens"] * f}
+                got, cst = _sell_out(chunk, price), pos["sol_in"] * f
+                pos["part"], pos["part_sol"], pos["part_gain"] = got - cst, cst, gain
+                pos["tokens"] -= chunk["tokens"]; pos["sol_in"] -= cst; st["cash"] += got
+                sold = f"\n💰 Sold {f * 100:.0f}% now: {got - cst:+.3f} SOL locked in. The rest rides."
             send(f"🚀 <b>SUDDEN PUMP</b> {html.escape(pos['sym'])}  {gain:+.1f}% · holding for the peak "
-                 f"(sell {RUNNER_TRAIL:g}% below the top, never under +{RUNNER_FLOOR:g}%)\n" + link(pair, tok))
+                 f"(sell {RUNNER_TRAIL:g}% below the top, never under +{RUNNER_FLOOR:g}%){sold}\n" + link(pair, tok))
         if RUNNER and pos.get("runner"):
             pos["rpeak"] = max(pos.get("rpeak", gain), gain)
             rp = pos["rpeak"]
             if RUNNER_TRAIL: floor = max(RUNNER_FLOOR, rp - RUNNER_TRAIL)
             else: floor = RUNNER_FLOOR if rp < RUNNER_TARGET else max(RUNNER_FLOOR, rp * (1 - RUNNER_GIVEBACK / 100))
             if (RUNNER_MAX and gain >= RUNNER_MAX) or gain <= floor:
-                out = _sell_out(pos, price); pnl = out - pos["sol_in"]
+                out = _sell_out(pos, price); last, part = gain, _sold_part(pos)[0]
+                pnl, pos["sol_in"], gain = _final(pos, out, gain)
                 st["cash"] += out
                 st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl, "gain_pct": gain,
                                      "adds": pos["adds"], "opened": pos["opened"], "closed": now, "reason": "PUMP",
@@ -335,7 +354,8 @@ def _update(signals, prices, send, link, active=None):
                 _remember(st, pos, pnl, st["closed"][-1].get("reason", ""))
                 del st["open"][tok]
                 if pnl < 0: st.setdefault("sl_block", {})[tok] = now   # price gapped down: don't re-buy for 12h
-                send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {gain:+.1f}% (planned {floor:+.1f}%, peak +{rp:.0f}%)\n"
+                send(f"🚀 <b>PAPER SELL (pump)</b> {html.escape(pos['sym'])}  {last:+.1f}% (planned {floor:+.1f}%, peak +{rp:.0f}%)\n"
+                     + (f"First part {part:+.3f} SOL · last part {pnl - part:+.3f} SOL\n" if part else "") +
                      f"In {pos['sol_in']:.1f} SOL · P&L {pnl:+.3f} SOL · held {(now - pos['opened'])/3600:.1f}h\n"
                      f"{link(pair, tok)}\n{_summary(st)}")
             continue
@@ -377,7 +397,7 @@ def _update(signals, prices, send, link, active=None):
         timeout = (not sell and not stop and TIME_LIMIT_H and now - pos["opened"] >= TIME_LIMIT_H * 3600
                    and out - pos["sol_in"] >= 0)
         if sell or stop or timeout:
-            pnl = out - pos["sol_in"]
+            pnl, pos["sol_in"], gain = _final(pos, out, gain)
             st["cash"] += out
             st["closed"].append({"sym": pos["sym"], "sol_in": pos["sol_in"], "pnl_sol": pnl,
                                  "gain_pct": gain, "adds": pos["adds"], "opened": pos["opened"], "closed": now,

@@ -603,7 +603,7 @@ def setups_text():
              "<b>Trade rules</b>",
              f"Entry {P.ENTRY_SOL:g} SOL · add {P.ADD_SOL:g} SOL every -{P.DCA_STEP_PCT}% (max {P.MAX_ADDS})",
              ("TP +%g%%" % P.TP_MIN_PCT if P.TP_FIXED else f"TP +{P.TP_MIN_PCT}-{P.TP_MAX_PCT}%")
-             + (f" · 🚀 sudden pump (+{P.RUNNER_JUMP}% in 5 min): hold, sell {P.RUNNER_TRAIL}% below the peak" if P.RUNNER else ""),
+             + (f" · 🚀 sudden pump (+{P.RUNNER_JUMP}% in 5 min): " + (f"sell {P.RUNNER_HALF:g}% at once, " if P.RUNNER_HALF else "") + f"hold{' the rest' if P.RUNNER_HALF else ''}, sell {P.RUNNER_TRAIL}% below the peak" if P.RUNNER else ""),
              ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
               + (f"cut loss if MC under ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
               + f"no re-buy {P.SL_COOLDOWN_H}h after any losing trade"),
@@ -662,6 +662,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "tp":       ("paper", "TP_MIN_PCT",       "take profit % (minimum)"),
     "tptrail":  ("paper", "TP_TRAIL_AFTER",   "every coin: after TP, sell X% below the peak (0 = off)"),
     "pumptrail":("paper", "RUNNER_TRAIL",     "sudden pump: sell X% below the peak"),
+    "pumphalf": ("paper", "RUNNER_HALF",      "sudden pump: sell X% of the coin at the start, the rest rides (0 = off, 50 = half)"),
     "pumpjump": ("paper", "RUNNER_JUMP",      "sudden pump = up X% within 5 min"),
     "entry":    ("paper", "ENTRY_SOL",        "first buy SOL"),
     "add":      ("paper", "ADD_SOL",          "each add SOL"),
@@ -726,6 +727,7 @@ def set_command(txt):
         if val < 0 or (k in ("entry", "add", "maxcoins") and val <= 0): return "Value is too low.", False
         if k in ("maxcoins", "maxadds", "pumptf"): val = int(val)
         if k == "pumptf" and val not in (5, 15): return "Use /set pumptf 5 or /set pumptf 15", False
+        if k == "pumphalf" and val > 90: return "Use 0 (off) to 90, e.g. /set pumphalf 50", False
         if k == "reserve" and val > 10: return "Reserve can't be more than the 10 SOL wallet.", False
         m, var, what = SET_NUM[k]; setattr(_mod(m), var, val); saved[k] = val
         msg = f"✅ {k} = {val:g} ({what})"

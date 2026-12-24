@@ -55,14 +55,16 @@ SL_TESTS          = [None]       # (kept for old settings; risk profiles below d
 _BASE = {"MAX_ADDS": 5, "STEP_PCT": 10, "CUT_PCT": 0, "SL_SOL": 2.0, "MC_CUT": 0, "TIME_EXIT_H": 12,
          "PUMP": {"TRAIL": 3, "FLOOR": 5}, "MAX_SW6h": 80, "COOL_LOSS": True}
 # Support retest coins are also cut when a 5m candle closes ZONE_BREAK% under their support zone
-# Each setting is tested twice. "worst" = sudden pumps sell at +5% only. "best" = sudden pumps sell 3% below the exact
-# top of every 5m candle, which nobody can do live. The real result is somewhere in between.
-_W = {**_BASE, "ZONE_BREAK": 3, "PUMP": {"OFF": True}}
-_B = {**_BASE, "ZONE_BREAK": 3}
-PROFILES = [("2 adds, cut -1 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 1.0}),
-            ("2 adds, cut -1 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 1.0}),
-            ("2 adds, cut -2 | worst", {**_W, "MAX_ADDS": 2, "SL_SOL": 2.0}),
-            ("2 adds, cut -2 | best",  {**_B, "MAX_ADDS": 2, "SL_SOL": 2.0})]
+# Sudden pump test (2 adds, cut -2). "late" = the pump sale fills X% under the planned price, as happens live.
+# "| best" rows sell exactly as planned, which nobody can do live, so they are never picked as the winner.
+def _p(**pump): return {**_BASE, "ZONE_BREAK": 3, "MAX_ADDS": 2, "SL_SOL": 2.0, "PUMP": pump}
+PROFILES = [("all at +5%, no pump mode", _p(OFF=True)),
+            ("ride all, 3% late",        _p(TRAIL=3, FLOOR=5, GAP=3)),
+            ("HALF at +5%, 3% late",     _p(TRAIL=3, FLOOR=5, GAP=3, HALF=True)),
+            ("ride all, 6% late",        _p(TRAIL=3, FLOOR=5, GAP=6)),
+            ("HALF at +5%, 6% late",     _p(TRAIL=3, FLOOR=5, GAP=6, HALF=True)),
+            ("ride all | best",          _p(TRAIL=3, FLOOR=5)),
+            ("HALF at +5% | best",       _p(TRAIL=3, FLOOR=5, HALF=True))]
 
 RUNNER_TESTS      = [True]       # sudden pump mode (no limit). [False, True] compares off/on
 BLEED_TESTS       = [True]        # "avoid bleeding charts" filter. [False, True] compares off/on
@@ -70,10 +72,6 @@ EXTRA_TESTS       = [()]          # extra setups to add, e.g. [(), ("BLEED_SUPPO
 # Setup sets to compare in the wallet test (label, setups). Remove a line to skip it.
 SETUP_SETS = [
     ("1h dip + pump pullback",  ["DIP_1H", "PUMP_PULLBACK"]),
-    ("dip + pump + 5-10% dip",  ["DIP_1H", "PUMP_PULLBACK", "DIP_SMALL"]),
-    ("5-10% dip only",          ["DIP_SMALL"]),
-    ("dip + pump + ladder",     ["DIP_1H", "PUMP_PULLBACK", "LADDER"]),
-    ("ladder only",             ["LADDER"]),
 ]
 
 COST_TESTS        = [True]        # [False, True] shows both. False = paper (fee only), True = realistic (price impact + slippage)
