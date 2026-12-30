@@ -166,7 +166,7 @@ def report(st=None):
     return "\n".join(lines)
 
 # ---------- Learn from losses ----------
-LEARN          = True
+LEARN          = False   # skip coins that look like past losers (/set learn on). Trades are still remembered when off
 LEARN_MIN_LOSSES = 2    # start filtering after 2 losing trades are remembered
 LEARN_K        = 3      # compare with the 3 most similar past trades
 LEARN_BAD_VOTES = 2     # skip if 2 of those 3 lost money...

@@ -685,11 +685,15 @@ SET_SWITCH = {  # name: (variable, setup)
     "trend":   ("TREND_PULLBACK",       "Trend pullback"),
     "support": ("SUPPORT_OVERSOLD_BUY", "Support + oversold"),
     "ladder":  ("LADDER",               "Support ladder"),
+    "learn":   ("LEARN",                "Skip coins that look like past losers"),
 }
 
 def _mod(name):
     import sys, paper
     return paper if name == "paper" else sys.modules[__name__]
+
+def _switch_mod(k): return _mod("paper" if k == "learn" else "scanner")
+def _switch_what(k): return SET_SWITCH[k][1] + ("" if k == "learn" else " setup")
 
 def _load_settings():
     try: return json.load(open(SETTINGS_FILE, encoding="utf-8"))
@@ -699,7 +703,7 @@ def apply_settings():
     for k, v in _load_settings().items():
         try:
             if k in SET_NUM: m, var, _ = SET_NUM[k]; setattr(_mod(m), var, v)
-            elif k in SET_SWITCH: globals()[SET_SWITCH[k][0]] = bool(v)
+            elif k in SET_SWITCH: setattr(_switch_mod(k), SET_SWITCH[k][0], bool(v))
         except Exception as e: print("Setting", k, "not applied:", e)
 
 def settings_text():
@@ -708,7 +712,7 @@ def settings_text():
     for k, (m, var, what) in SET_NUM.items():
         lines.append(f"{k} = {getattr(_mod(m), var, '?'):g} · {what}" + (" ✏️" if k in saved else ""))
     for k, (var, what) in SET_SWITCH.items():
-        lines.append(f"{k} = {'on' if globals().get(var) else 'off'} · {what} setup" + (" ✏️" if k in saved else ""))
+        lines.append(f"{k} = {'on' if getattr(_switch_mod(k), var, False) else 'off'} · {_switch_what(k)}" + (" ✏️" if k in saved else ""))
     lines.append("✏️ = changed by /set · /set reset = back to file defaults")
     return "\n".join(lines)
 
@@ -733,8 +737,8 @@ def set_command(txt):
         msg = f"✅ {k} = {val:g} ({what})"
     elif k in SET_SWITCH:
         if v not in ("on", "off"): return f"Use /set {k} on or /set {k} off", False
-        var, what = SET_SWITCH[k]; globals()[var] = (v == "on"); saved[k] = (v == "on")
-        msg = f"✅ {what} setup {v.upper()}"
+        var, what = SET_SWITCH[k]; setattr(_switch_mod(k), var, v == "on"); saved[k] = (v == "on")
+        msg = f"✅ {_switch_what(k)}: {v.upper()}"
     else:
         return f"Unknown setting '{k}'.\n\n" + settings_text(), False
     json.dump(saved, open(SETTINGS_FILE, "w", encoding="utf-8"), indent=1)
