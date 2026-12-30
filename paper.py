@@ -30,7 +30,7 @@ SCALP_TP_PCT   = 4      # sell at +4%
 SCALP_SL_PCT   = 3      # sell at -3%
 SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-even (backtest: best realistic result)
-SL_COOLDOWN_H = 12      # after ANY losing trade (stop loss, pump exit, manual...), don't buy that coin again for 12h
+SL_COOLDOWN_H = 0       # hours before re-buying a coin that lost money. 0 = no wait (/set cooldown 12 to bring it back)
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 # Sudden pump: normal coins sell at +5%. If a coin JUMPS fast through +5%, hold it and sell near the peak.
 RUNNER         = True

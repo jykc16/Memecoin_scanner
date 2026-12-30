@@ -606,7 +606,7 @@ def setups_text():
              + (f" · 🚀 sudden pump (+{P.RUNNER_JUMP}% in 5 min): " + (f"sell {P.RUNNER_HALF:g}% at once, " if P.RUNNER_HALF else "") + f"hold{' the rest' if P.RUNNER_HALF else ''}, sell {P.RUNNER_TRAIL}% below the peak" if P.RUNNER else ""),
              ((f"Stop loss -{P.STOP_LOSS_SOL:g} SOL/coin · " if P.STOP_LOSS_SOL else "No SOL stop loss · ")
               + (f"cut loss if MC under ${P.MC_CUT_USD/1000:.0f}K · " if P.MC_CUT_USD else "")
-              + f"no re-buy {P.SL_COOLDOWN_H}h after any losing trade"),
+              + (f"no re-buy {P.SL_COOLDOWN_H:g}h after any losing trade" if P.SL_COOLDOWN_H else "can re-buy right after a loss")),
              f"Max {P.MAX_OPEN} coins · {P.RESERVE_SOL:g} SOL reserve · daily +{P.DAILY_TARGET_SOL:g} target"
              + (f" / -{P.DAILY_LOSS_LIMIT_SOL:g} loss limit" if P.DAILY_LOSS_LIMIT_SOL else " · no daily loss limit"),
              f"{on(P.REALISTIC)} Realistic fills: price impact from liquidity + {P.SLIPPAGE_PCT}% slippage + {P.FEE_PCT}% fee each way"]
@@ -672,6 +672,7 @@ SET_NUM = {   # name: (module, variable, what it is)
     "cut":      ("paper", "STOP_LOSS_SOL",    "cut a coin at -X SOL (0 = off)"),
     "target":   ("paper", "DAILY_TARGET_SOL", "daily profit target SOL"),
     "timeexit": ("paper", "TIME_LIMIT_H",     "break-even exit after X hours (0 = off)"),
+    "cooldown": ("paper", "SL_COOLDOWN_H",    "hours to wait before re-buying a coin after a loss (0 = no wait)"),
     "minliq":   ("scanner", "MIN_LIQ",        "min pool liquidity $"),
     "swing6h":  ("scanner", "SWING_6H_MAX",   "skip coins with 6h swing over X% (0 = off)"),
     "ladderdrop": ("scanner", "LADDER_DROP",  "Support ladder: 1h drop of at least X%"),
