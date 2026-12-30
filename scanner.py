@@ -783,6 +783,9 @@ def handle_command(txt):
             return ("⚠️ This starts a new 10 SOL paper wallet. Open coins are dropped and P&L starts from 0.\n"
                     "Old trades are saved in the backup folder. To confirm, type: /resetwallet yes")
         return P.reset_wallet()
+    if txt.split()[0] == "/forget":
+        import paper as P
+        return P.forget(txt.partition(" ")[2])
     if txt.startswith("/why"):
         return why_text()
     if txt.split()[0] in ("/skip", "/unskip", "/skips"):

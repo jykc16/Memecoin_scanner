@@ -217,7 +217,32 @@ def learned():
                      f"{f['below 3d peak %']:.0f}% below peak · vs EMA50 {f['vs 1h EMA50 %']:+.0f}%")
     for x in st.get("learn_log", [])[-5:][::-1]:
         lines.append(f"⏭ skipped {html.escape(x)}")
+    if bad: lines.append("\nRemove a coin: /forget SYMBOL · full list: /forget")
     return "\n".join(lines)
+
+def forget(name=""):
+    """/forget: list the losing coins. /forget SYMBOL: remove that coin's trades from the learned patterns. /forget all: clear it.
+    Only the learning memory changes. P&L and trade history stay."""
+    norm = lambda x: x.strip().lower().lstrip("$")
+    with _lock:
+        st = _load(); mem = st.get("memory", [])
+        if not name.strip():
+            n = {}
+            for m in mem:
+                if _lost(m): n[m["sym"].strip()] = n.get(m["sym"].strip(), 0) + 1
+            if not n: return "🧠 No losing coins remembered."
+            return ("🧠 <b>Losing coins the bot remembers</b>\n" + "\n".join(
+                    f"• {html.escape(k)}: {v} losing trade{'s' if v > 1 else ''}" for k, v in sorted(n.items(), key=lambda x: -x[1]))
+                    + "\n\nRemove one: /forget SYMBOL · remove everything: /forget all")
+        every = norm(name) == "all"
+        gone = [m for m in mem if every or norm(m["sym"]) == norm(name)]
+        if not gone: return f"{html.escape(name)} is not in the learned patterns. See the list with /forget"
+        st["memory"] = [] if every else [m for m in mem if norm(m["sym"]) != norm(name)]
+        st["learn_log"] = [] if every else [x for x in st.get("learn_log", []) if norm(x.split(":")[0]) != norm(name)]
+        _save(st)
+    bad = sum(1 for m in gone if _lost(m))
+    return (f"🧹 Removed {'everything' if every else html.escape(gone[0]['sym'])} from the learned patterns "
+            f"({bad} losing, {len(gone) - bad} good trades).\nYour P&amp;L and history are not changed.")
 
 def _summary(st):
     closed = st["closed"]

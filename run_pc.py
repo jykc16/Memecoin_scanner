@@ -100,6 +100,7 @@ def check_commands(wait=0):
                             "/skip NAME or ADDRESS - never buy a coin · /unskip · /skips\n"
                             "/settings - see settings · /set NAME VALUE - change one (e.g. /set reserve 3)\n"
                             "/backtest - run the backtest · /gridtest - grid scalping test\n/update - download the newest bot from GitHub and restart\n/restart - restart the bot\n"
+                            "/forget - remove a coin from the learned patterns\n"
                             "/gridpnl - grid paper bot result · /gridoff · /gridon · /gridclose SYMBOL\n"
                             "/close SYMBOL - sell one coin now\n/closeall - sell every open coin now\n/learned - patterns learned from stop losses")
         elif txt.startswith("/"):                  # newer commands live in scanner.py (no run_pc.py update needed)
