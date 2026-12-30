@@ -30,7 +30,7 @@ SCALP_TP_PCT   = 4      # sell at +4%
 SCALP_SL_PCT   = 3      # sell at -3%
 SCALP_MAX_MIN  = 30     # sell whatever the result after 30 minutes
 TIME_LIMIT_H  = 12      # after 12h, sell as soon as the coin is back to break-even (backtest: best realistic result)
-SL_COOLDOWN_H = 0       # hours before re-buying a coin that lost money. 0 = no wait (/set cooldown 12 to bring it back)
+SL_COOLDOWN_H = 12      # after ANY losing trade, don't buy that coin again for 12h (/set cooldown X, 0 = no wait)
 PRIORITY      = []      # no setup priority (e.g. ["Pump pullback"] to give it free slots first)
 # Sudden pump: normal coins sell at +5%. If a coin JUMPS fast through +5%, hold it and sell near the peak.
 RUNNER         = True
@@ -166,7 +166,7 @@ def report(st=None):
     return "\n".join(lines)
 
 # ---------- Learn from losses ----------
-LEARN          = False   # skip coins that look like past losers (/set learn on). Trades are still remembered when off
+LEARN          = True    # skip coins that look like past losers (/set learn off). Trades are still remembered when off
 LEARN_MIN_LOSSES = 2    # start filtering after 2 losing trades are remembered
 LEARN_K        = 3      # compare with the 3 most similar past trades
 LEARN_BAD_VOTES = 2     # skip if 2 of those 3 lost money...
